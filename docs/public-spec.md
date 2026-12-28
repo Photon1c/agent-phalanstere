@@ -237,7 +237,7 @@ A resident may carry an optional `via` field: `openrouter`, `opencode` or `direc
 - [x] Add an MIT `LICENSE`, and keep the Three.js license file in `vendor/`
 - [x] Search the files and Git history for API keys, `.env` files and saved presets before the repository goes public. Add `.env` and `presets/` to `.gitignore`. (No Git repository exists yet, so only files on disk were scanned; scan the first commit history before pushing.)
 - [x] Move files into the layout above and update the static path in `phalanstere.py`
-- [ ] Deploy `public/` with preview builds for each branch
+- [ ] Deploy `public/` with preview builds for each branch (main is live at https://photon1c.github.io/agent-phalanstere/ via GitHub Pages and `.github/workflows/pages.yml`; per-branch previews are not set up yet)
 - [x] Replace the “Run phalanstere.py” wording with a message that suits public visitors, plus a link to the repository
 - [x] Add F1 share links: compressed config after `#h=`, passed through `normalize()` on load
 - [x] Add F2 guided tour and F3 picture export
