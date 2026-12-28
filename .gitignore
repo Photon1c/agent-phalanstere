@@ -1,18 +1,19 @@
-# Build and Release Folders
-bin-debug/
-bin-release/
-[Oo]bj/
-[Bb]in/
+# Local secrets: never commit API keys
+.env
+local/.env
 
-# Other files and folders
-.settings/
+# Locally saved presets (the public site keeps presets in the browser)
+presets/
+local/presets/
 
-# Executables
-*.swf
-*.air
-*.ipa
-*.apk
+# Python and test noise
+__pycache__/
+*.pyc
+.pytest_cache/
 
-# Project files, i.e. `.project`, `.actionScriptProperties` and `.flexProperties`
-# should NOT be excluded as they contain compiler settings and other important
-# information for Eclipse / Flash Builder.
+# Node tooling used only by tests
+node_modules/
+
+# OS and editor files
+.DS_Store
+Thumbs.db

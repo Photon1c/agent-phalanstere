@@ -1,0 +1,66 @@
+{
+  "name": "Phalanstère des Agents",
+  "seed": 1808,
+  "building": {
+    "floors": 3,
+    "centralBays": 5,
+    "wingBays": 2,
+    "agentsPerStudio": 1
+  },
+  "rooms": {
+    "kitchen": 1,
+    "dining": 1,
+    "breakroom": 1,
+    "library": 1,
+    "meeting": 1,
+    "workshop": 1,
+    "servers": 1,
+    "utility": 1,
+    "music": 1,
+    "conservatory": 1
+  },
+  "agents": [
+    {
+      "name": "Claude",
+      "provider": "anthropic",
+      "model": "claude-opus-5-6",
+      "count": 2,
+      "role": "Reviews code and explains what broke."
+    },
+    {
+      "name": "Dot",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "count": 2,
+      "role": "Plans the work and splits it into steps."
+    },
+    {
+      "name": "Grok",
+      "provider": "xai",
+      "model": "grok-4.7",
+      "count": 2,
+      "role": "Argues the other side."
+    },
+    {
+      "name": "Gemini",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "count": 2,
+      "role": "Reads long documents and summarises."
+    },
+    {
+      "name": "Nemo",
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "count": 1,
+      "role": "Works on simulations and numerics."
+    },
+    {
+      "name": "Woolly",
+      "provider": "ollama",
+      "model": "llama3.2",
+      "count": 2,
+      "role": "Handles private notes that stay on this machine."
+    }
+  ]
+}

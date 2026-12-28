@@ -1,0 +1,10 @@
+{
+  "name": "agent-phalanstere",
+  "private": true,
+  "type": "module",
+  "description": "A Three.js house for AI agents, generated from a JSON file. Test scripts only; the site needs no build step.",
+  "scripts": {
+    "test": "node --test",
+    "test:local": "python -m unittest discover -s tests -p \"test_*.py\""
+  }
+}

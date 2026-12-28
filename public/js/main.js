@@ -1,0 +1,601 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeRng, W, D, H, G } from './kit.js';
+import { buildRoom, ROOM_TYPES, COMMUNAL } from './rooms.js';
+import { roomMeshes, extMeshes, buildExterior, buildGrounds, roomMatrix, blockFrames, clockU } from './building.js';
+import { Agent } from './agents.js';
+import { PROVIDERS, PRESETS, MAX_AGENTS, normalize, plan, expandAgents, floorName, REPO_URL } from './config.js';
+import { Sky } from './sky.js';
+import {
+  lines, connect, route, models, ask, listPresets, savePreset, deletePreset, presetHome, download,
+  connectAccount, disconnectAccount, setRemember, refreshAccount, openRouterMapping, saveOpenRouterMapping,
+  rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD,
+} from './lines.js';
+import { messageFor, accountUrl } from './messages.js';
+import { makeShareUrl, readShareHash } from './share.js';
+
+const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
+const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const safeStore = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+/* ---------- scene ---------- */
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
+let ratio = Math.min(devicePixelRatio || 1, 1.75); renderer.setPixelRatio(ratio); renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(36, 1, .3, 900), controls = new OrbitControls(camera, renderer.domElement);
+Object.assign(controls, { enableDamping: true, dampingFactor: .08, maxPolarAngle: Math.PI * .495, minDistance: 2.5, maxDistance: 170, zoomSpeed: .8 });
+const sky = new Sky(scene); let hour = 10;
+
+const house = { group: null, rooms: new Map(), agents: [], hands: null, front: null, plan: null, drops: [] };
+let cfg = null, draft = null, token = 0, sel = null, hover = null, names = false, frontsOn = false; const past = [];
+let imported = false, roleAck = new Set(), editingMap = new Set();
+let touring = false, tourTimers = [], tourToken = 0;
+const meeting = { running: false, abort: null, participants: [] };
+let meetSel = null;
+$('repoLink').href = REPO_URL; $('aboutRepo').href = REPO_URL;
+
+const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W - .06, H - .24, D)), new THREE.LineBasicMaterial({ color: 0xff5a3c })); outline.visible = false; scene.add(outline);
+const jets = (() => { const n = 260, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f7ff, size: .11, transparent: true, opacity: .8 })); p.frustumCulled = false; scene.add(p); return p; })();
+
+function dispose(g) { g?.traverse(o => { if (o.geometry && !o.userData.shared) o.geometry.dispose(); }); }
+
+function addDrop(obj, delay) { if (calm || !delay) return; const y = obj.position.y; obj.visible = false; house.drops.push({ obj, y, t: -delay }); obj.position.y = y + 7; }
+
+function makeRoom(slot, dims, accentOf) {
+  const kit = buildRoom({ type: slot.type, seed: slot.seed, accent: slot.type === 'studio' && slot.agents[0] ? accentOf(slot.agents[0].provider) : null, desks: Math.max(slot.agents.length, dims.agentsPerStudio), floor: slot.floor, last: slot.floor === dims.floors - 1 });
+  const m = roomMeshes(kit), matrix = roomMatrix(slot, house.frames), T = ROOM_TYPES[slot.type]; m.group.applyMatrix4(matrix);
+  const label = slot.type !== 'studio' ? T.label : slot.agents.length ? `${slot.agents.map(a => a.name).join(' and ')}'s studio` : 'Vacant studio';
+  const box = new THREE.Box3(new THREE.Vector3(-W / 2, 0, -D), new THREE.Vector3(W / 2, H - .2, .1)).applyMatrix4(matrix);
+  return { slot, ...m, matrix, ry: house.frames[slot.block].ry, spots: kit.spots, label, social: slot.type === 'studio' || slot.type === 'stairs' ? 0 : T.social || 1, box, lit: 0, count: 0 };
+}
+
+async function build(next, opts = {}) {
+  const my = ++token, first = !house.group; cfg = next; draft = clone(cfg); const P = plan(cfg), d = P.dims;
+  if (typeof opts.imported === 'boolean') { roleCancel?.(); roleGate = null; roleCancel = null; imported = opts.imported; roleAck = new Set(); editingMap = new Set(); }
+  safeStore.set('phalanstere.last', JSON.stringify(cfg)); safeStore.set('phalanstere.last.imported', imported ? '1' : '0');
+  select(null, true); if (house.group) { scene.remove(house.group); dispose(house.group); } house.agents.forEach(a => a.tag?.remove());
+  Object.assign(house, { group: new THREE.Group(), rooms: new Map(), agents: [], plan: P, drops: [], frames: blockFrames(d), hands: null }); scene.add(house.group);
+  $('houseName').textContent = cfg.name; document.title = cfg.name; paintStats(); paintPanel(); const FH = d.floors * H, Lc = d.centralBays * W, Lw = d.wingBays * W; sky.fit(Lc / 2 + D + 4, FH + 10, Lw + 6); sky.set(hour); if (opts.keepView !== true) overview(first);
+  const say = t => { $('progress').textContent = t; $('progress').hidden = !t; }, tick = () => new Promise(r => setTimeout(r, 0)); say('Laying out the gardens'); await tick(); if (my !== token) return;
+  const rng = makeRng(cfg.seed + '|ext'), grounds = buildGrounds(d, rng); house.group.add(extMeshes(grounds.kit)); jets.userData.at = grounds.fountain; renderer.shadowMap.needsUpdate = true; await tick(); if (my !== token) return;
+  const ext = buildExterior(d, P.slots, rng), order = P.slots.slice().sort((a, b) => a.floor - b.floor || a.reach - b.reach), accentOf = p => PROVIDERS[p].color; let n = 0, stamp = performance.now();
+  for (const s of order) {
+    if (!n || s.floor !== order[n - 1].floor) { const g = extMeshes(ext.floors[s.floor]); addDrop(g, .001); house.group.add(g); }
+    const r = makeRoom(s, d, accentOf); house.rooms.set(s.id, r); addDrop(r.group, .001); house.group.add(r.group); n++;
+    if (performance.now() - stamp > 24) { say(`Furnishing room ${n} of ${order.length}`); renderer.shadowMap.needsUpdate = true; await tick(); if (my !== token) return; stamp = performance.now(); }
+  }
+  const roof = extMeshes(ext.roof); addDrop(roof, .25); house.group.add(roof); house.front = extMeshes(ext.front); house.front.visible = frontsOn; house.group.add(house.front);
+  const hand = (w, h, z) => { const g = new THREE.BoxGeometry(w, h, .03).translate(0, h / 2 - .1, z), m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x16224f })); m.position.copy(ext.clockAt); roof.add(m); return m; }; house.hands = [hand(.12, .72, .02), hand(.08, 1.02, .05)];
+  const world = { seed: cfg.seed, dims: d, social: [...house.rooms.values()].filter(r => r.social) }; for (const s of P.slots) for (const a of s.agents) { const g = new Agent(a, accentOf(a.provider), house.rooms.get(s.id), world); house.group.add(g.root); house.agents.push(g); g.root.traverse(o => o.userData.shared = true); makeTag(g); }
+  say(''); renderer.shadowMap.needsUpdate = true; paintStats(); meetSel = null; if (opts.select && house.rooms.has(opts.select)) select({ room: house.rooms.get(opts.select) }); const notes = [...(opts.notes || []), ...P.notes]; if (notes.length) toast(notes.join(' '));
+}
+
+/* ---------- camera ---------- */
+let fly = null, offX = 0, offY = 0; const V = (x, y, z) => new THREE.Vector3(x, y, z);
+function go(pos, tgt, snap, dur = 1.15) { if (snap || calm) { camera.position.copy(pos); controls.target.copy(tgt); fly = null; } else fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt, k: 0, dur }; }
+function overview(snap, dur) {
+  const d = (house.plan || plan(cfg)).dims, Lc = d.centralBays * W, FH = d.floors * H, Lw = d.wingBays * W, free = innerWidth - insets().sum, asp = Math.max(.45, free / innerHeight), w = Lc + (d.wingBays ? 2 * D + 5 : 6), h = FH + 13, t = Math.tan(camera.fov * Math.PI / 360), dist = Math.max(w / (2 * t * asp), h / (2 * t)) * .98 * (asp < .8 ? 1.12 : 1) + Lw * .8;
+  const tgt = V(0, FH * .5 + 2, Lw * .2), dir = V(.12, .2, 1).normalize(); go(tgt.clone().addScaledVector(dir, dist), tgt, snap, dur);
+}
+function focusRoom(r, dur) { const f = Math.min(1.9, Math.max(1, 1.15 / Math.max(.45, (innerWidth - insets().sum) / innerHeight))), p = V(.7, 2.35, 5.9 * f + 1.2).applyMatrix4(r.matrix), t = V(0, 1.35, -2.4).applyMatrix4(r.matrix); go(p, t, false, dur); }
+function insets() { const wide = innerWidth > 900, l = wide && !$('panel').hidden ? 348 : 0, r = wide && !$('card').hidden ? 368 : 0; return { l, r, sum: l + r, shift: (r - l) / 2 }; }
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+
+/* ---------- picking ---------- */
+const ray = new THREE.Raycaster(), tmp = V(0, 0, 0), ndc = new THREE.Vector2(); let down = null;
+function pick(e) {
+  const b = renderer.domElement.getBoundingClientRect(); ndc.set((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2); ray.setFromCamera(ndc, camera); let best = null, bd = 1e9; const s = new THREE.Sphere();
+  for (const a of house.agents) { s.set(tmp.copy(a.root.position).setY(a.root.position.y + .65), .55); const h = ray.ray.intersectSphere(s, V(0, 0, 0)); if (h) { const q = h.distanceTo(ray.ray.origin); if (q < bd && q < 60) { bd = q; best = { agent: a }; } } }
+  if (best) return best; for (const r of house.rooms.values()) { const h = ray.ray.intersectBox(r.box, V(0, 0, 0)); if (h) { const q = h.distanceTo(ray.ray.origin); if (q < bd) { bd = q; best = { room: r }; } } } return best;
+}
+const cv = renderer.domElement; cv.addEventListener('pointerdown', e => { cancelTour(); down = [e.clientX, e.clientY]; fly = null; });
+cv.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) { const p = pick(e); if (p) select(p); } down = null; });
+cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch' || e.buttons) return; hover = pick(e); const t = $('tip'); t.hidden = !hover; cv.style.cursor = hover ? 'pointer' : 'grab'; if (hover) { t.textContent = hover.agent ? `${hover.agent.data.name}, ${hover.agent.data.model}` : hover.room.label; t.style.transform = `translate(${Math.min(e.clientX + 14, innerWidth - 240)}px,${e.clientY + 16}px)`; } });
+cv.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; });
+
+/* ---------- selection card ---------- */
+function select(s, quiet) { sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) focusRoom(s.room || s.agent.room); } }
+const roomList = () => [...house.rooms.values()].filter(r => r.slot.type !== 'stairs' || r.slot.floor === 0);
+function step(n) { const L = roomList(), cur = sel?.room || sel?.agent?.room, i = L.indexOf(cur); if (L.length) select({ room: L[(i + n + L.length) % L.length] }); }
+function dot(p) { return `<i class="dot" style="background:${hex(PROVIDERS[p].color)}"></i>`; }
+function paintCard() {
+  if (!sel) return; const c = $('cardBody');
+  if (sel.room) {
+    const r = sel.room, s = r.slot, T = ROOM_TYPES[s.type], here = house.agents.filter(a => a.room === r && a.state !== 'walk');
+    c.innerHTML = `<h2>${esc(r.label)}</h2><p class="sub">${floorName(s.floor)}, ${{ C: 'central block', L: 'left wing', R: 'right wing' }[s.block]}</p>
+      <div class="row2"><button id="prevRoom">Previous room</button><button id="nextRoom">Next room</button></div>
+      ${T.fixed ? '' : `<label class="f">Room type<select id="roomType">${Object.entries(ROOM_TYPES).filter(([, t]) => !t.fixed).map(([k, t]) => `<option value="${k}" ${k === s.type ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label><button id="refurnish">Refurnish this room</button>`}
+      ${s.agents.length ? `<h3>Lives here</h3>${s.agents.map(a => agentRow(house.agents.find(g => g.data.id === a.id))).join('')}` : ''}<h3>In the room now</h3><div id="here">${here.map(agentRow).join('') || '<p class="sub">Nobody at the moment.</p>'}</div>`;
+    $('prevRoom').onclick = () => step(-1); $('nextRoom').onclick = () => step(1);
+    if (!T.fixed) { $('roomType').onchange = e => { const n = clone(cfg); n.overrides[s.id] = { ...(n.overrides[s.id] || {}), type: e.target.value }; if (s.type !== 'studio' && n.rooms[s.type] > 0) n.rooms[s.type]--; if (e.target.value !== 'studio') n.rooms[e.target.value] = Math.min(6, n.rooms[e.target.value] + 1); commit(n, { keepView: true, select: s.id }); };
+      $('refurnish').onclick = () => refurnish(r); }
+  } else {
+    const a = sel.agent, d = a.data, w = route(d), canTalk = w.ok && !a.busy;
+    let extra = '';
+    if (w.code === 'model_not_mapped' && w.account === 'openrouter') extra = mappingPicker(d, 'card');
+    else if (w.code === 'loading' || w.pending) extra = '<p class="sub">Reading the live OpenRouter model list…</p>';
+    else if (w.code === 'model_list_failed') extra = '<p class="sub">The live model list could not be read. Check your connection, then use Refresh credit under Configure → Residents.</p>';
+    const btn = w.button ? `<button type="button" data-line="${esc(w.button.action)}">${esc(w.button.label)}</button>` : (w.link ? `<p><a href="${esc(w.link)}" target="_blank" rel="noopener">Open the local version</a></p>` : '');
+    const gate = imported && d.role && !roleAck.has(roleKey(d)) ? '<p class="line">This role came with the house. It will be shown for confirmation before the first message is sent.</p>' : '';
+    const last = lines.lastUsed[d.id];
+    const lastLine = last ? `<p class="sub">Last reply: ${last.known ? formatUSD(last.micros) : 'price not reported'}${last.model ? ` on <b>${esc(last.model)}</b>` : ''}.</p>` : '';
+    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
+      <div class="row2"><button id="goHome">See the studio</button><button id="editGroup">Edit resident</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
+      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div></form>${a.messages.length ? '<button id="wipe" class="plain">Clear this conversation</button>' : ''}`;
+    paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
+    $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
+    $('stopTalk').onclick = () => a.abort?.abort();
+    wireLineButtons(c); wireMapping(c, d);
+  }
+  c.querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) }));
+}
+const agentRow = a => a ? `<button class="who" data-agent="${esc(a.data.id)}">${dot(a.data.provider)}<span><b>${esc(a.data.name)}</b><small>${esc(a.data.model)}</small></span></button>` : '';
+function paintLog(a) { const l = $('log'); if (!l || sel?.agent !== a) return; l.replaceChildren(...a.messages.map(m => { const p = document.createElement('div'); p.className = 'msg ' + m.role; p.textContent = m.content; if (m.action) { p.append(document.createElement('br')); const b = document.createElement('button'); b.type = 'button'; b.textContent = m.action.label; b.dataset.line = m.action.action; b.onclick = () => lineAction(m.action.action, a, b); p.append(b); } return p; })); if (a.busy && !a.partial) { const p = document.createElement('div'); p.className = 'msg assistant wait'; p.textContent = 'Thinking'; l.append(p); } else if (a.partial) { const p = document.createElement('div'); p.className = 'msg assistant'; p.textContent = a.partial; l.append(p); } l.scrollTop = l.scrollHeight; }
+function refurnish(r) {
+  const n = clone(cfg), s = r.slot; s.seed = n.overrides[s.id] = undefined; const seed = Math.random().toString(36).slice(2, 8); n.overrides[s.id] = { ...(cfg.overrides[s.id] || {}), seed }; s.seed = seed; past.push(cfg); cfg = n; draft.overrides = clone(n.overrides); try { localStorage.setItem('phalanstere.last', JSON.stringify(cfg)); } catch { /* */ }
+  house.group.remove(r.group); dispose(r.group); const q = makeRoom(s, house.plan.dims, p => PROVIDERS[p].color); house.group.add(q.group); r.spots.length = 0; const guests = house.agents.filter(a => a.room === r || a.home === r || a.finish?.room === r); Object.assign(r, { group: q.group, lampU: q.lampU, screenOn: q.screenOn, spots: q.spots });
+  for (const a of guests) { a.finish = null; if (a.room === r) { const p = r.spots.find(s => !s.busy); a.spot = null; if (p) { a.take(p); a.snap(); } } } renderer.shadowMap.needsUpdate = true; paintPanel(); toast('Refurnished. Undo brings the old room back.');
+}
+
+/* ---------- talking ---------- */
+function updateTalk(a) {
+  if (sel?.agent !== a) return; const s = $('sendTalk'), st = $('stopTalk'); if (!s) return;
+  s.disabled = !!a.busy || !route(a.data).ok; if (st) st.hidden = !a.busy;
+}
+function dropFailedTurn(a, t) { const m = a.messages; if (m.at(-1)?.role === 'note') m.pop(); if (m.at(-1)?.role === 'user' && m.at(-1).content === t) m.pop(); a.retryText = null; }
+
+// Before the first message in a house that came from a link or file, show the roles
+// their author wrote. Resolves true once accepted, false if cancelled.
+const roleKey = d => String(d?.role || '');
+let roleGate = null, roleCancel = null;
+function ensureRoleAck(a) {
+  if (!imported || !a || roleAck.has(roleKey(a.data))) return Promise.resolve(true);
+  if (roleGate) return roleGate;
+  const dlg = $('roleCheck'), list = $('roleList'); list.replaceChildren();
+  for (const g of cfg.agents) {
+    const art = document.createElement('article'), b = document.createElement('b'), p = document.createElement('p');
+    b.textContent = g.name; p.textContent = g.role || 'No role was written for this resident.';
+    art.append(b, p); list.append(art);
+  }
+  const gate = new Promise(resolve => {
+    let settled = false;
+    const finish = ok => {
+      if (settled) return; settled = true;
+      dlg.removeEventListener('close', onClose); $('roleOk').onclick = null; $('roleCancel').onclick = null;
+      if (ok) cfg.agents.forEach(g => roleAck.add(roleKey(g)));
+      if (dlg.open) dlg.close();
+      if (roleGate === gate) { roleGate = null; roleCancel = null; }
+      resolve(ok);
+    };
+    const onClose = () => finish(false);
+    $('roleOk').onclick = () => finish(true); $('roleCancel').onclick = () => finish(false);
+    dlg.addEventListener('close', onClose);
+    roleCancel = () => finish(false);
+    dlg.showModal();
+  });
+  roleGate = gate; return gate;
+}
+
+async function lineAction(act, agent, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    if (act === 'connect') return await connectAccount('openrouter');
+    if (act === 'reconnect') { disconnectAccount('openrouter'); return await connectAccount('openrouter'); }
+    if (act === 'open') { window.open(accountUrl('openrouter', 'credits'), '_blank', 'noopener'); return; }
+    if (act === 'signin') { toast('Signing in for the free allowance is not open yet. Connect your own OpenRouter account to give residents a line.'); return; }
+    const t = agent?.retryText || '';
+    if (act === 'edit' && agent) { dropFailedTurn(agent, t); if (sel?.agent === agent) { paintCard(); $('say').value = t; $('say').focus(); } return; }
+    if (act === 'retry' && agent && t) { dropFailedTurn(agent, t); await talk(agent, t); return; }
+    if (sel?.agent) paintCard(); if ($('assembly').open) paintAsk();
+  } finally { if (btn?.isConnected) btn.disabled = false; }
+}
+function wireLineButtons(scope) {
+  scope.querySelectorAll('[data-line]').forEach(b => b.onclick = async () => {
+    const act = b.dataset.line, agent = scope === $('cardBody') ? sel?.agent : null;
+    if (act === 'refresh') {
+      b.disabled = true; try { await refreshAccount('openrouter'); } catch { /* notice is set by lines.js */ } b.disabled = false; paintAccounts(); return;
+    }
+    if (act === 'disconnect') { disconnectAccount('openrouter'); toast('OpenRouter disconnected. Its key was forgotten.'); return; }
+    await lineAction(act, agent, b);
+  });
+}
+
+/* ---------- OpenRouter model matching ---------- */
+const priceLabel = m => m.free ? ' · free' : (m.promptPerM != null && m.completionPerM != null ? ` · $${m.promptPerM.toFixed(2)} in / $${m.completionPerM.toFixed(2)} out per M` : '');
+function mappingPicker(d, where) {
+  const list = lines.openrouterModels || [];
+  if (!list.length) return '<p class="sub">Waiting for the live OpenRouter model list…</p>';
+  const m = openRouterMapping(d);
+  const current = m.state === 'ready' ? m.model : (m.suggested?.id || '');
+  const probe = { ...d, model: m.state === 'ready' ? '' : d.model };
+  let ranked = rankOpenRouterCandidates(probe, list);
+  if (m.state === 'ready' && current) { const cur = list.find(x => x.id === current); ranked = cur ? [cur, ...ranked.filter(x => x.id !== current)] : ranked; }
+  if (!ranked.length) ranked = list.slice().sort((a, b) => a.id.localeCompare(b.id));
+  const opts = ranked.map(x => `<option value="${esc(x.id)}" ${x.id === current ? 'selected' : ''}>${esc(x.name)} — ${esc(x.id)}${priceLabel(x)}</option>`).join('');
+  return `<div class="picker"><label class="f">OpenRouter model for ${esc(d.name || 'this resident')}<select data-map-select="${esc(where)}" data-idx="${esc(d.group ?? '')}">${opts}</select></label><button type="button" data-map-go="${esc(where)}" data-idx="${esc(d.group ?? '')}">Use this live model</button></div>`;
+}
+function wireMapping(scope, d) {
+  const go = scope.querySelector('[data-map-go]'); if (!go) return;
+  go.onclick = () => {
+    const selEl = go.closest('.picker')?.querySelector('select[data-map-select]'); if (!selEl) return;
+    try { saveOpenRouterMapping(d, selEl.value); toast(`${d.name || 'This resident'} will use ${selEl.value} through OpenRouter.`); paintCard(); paintAccounts(); if (!$('resFields')?.contains(document.activeElement)) paintResFields(); }
+    catch (e) { toast(e.message || 'Choose a model from the live list.'); }
+  };
+}
+
+/* ---------- talking ---------- */
+async function talk(a, text) {
+  if (!(await ensureRoleAck(a))) return { error: 'Roles were not confirmed.' };
+  if (a.busy) return { error: 'Still answering. Press Stop first.' };
+  if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
+  a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.toDesk(); a.tag.classList.add('busy');
+  paintLog(a); updateTalk(a); let out;
+  try { out = await ask(a, a.messages, t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; }
+  catch (e) {
+    if (e?.name === 'AbortError') {
+      if (a.partial) { a.messages.push({ role: 'assistant', content: a.partial }); a.bubble = a.partial; }
+      a.messages.push({ role: 'note', content: 'Stopped.' }); out = { error: 'Stopped.' };
+    } else {
+      const info = messageFor(e); a.retryText = text;
+      a.messages.push({ role: 'note', content: info.text, action: info.button || null }); out = { error: info.text, code: info.code };
+    }
+  }
+  a.busy--; a.partial = ''; a.abort = null; a.dwell = 25; a.tag.classList.remove('busy');
+  if (sel?.agent === a && $('say') && !$('say').value) paintCard(); else { paintLog(a); updateTalk(a); }
+  return out;
+}
+
+function estimateText(est, prefix = 'Estimated cost') {
+  if (est.local && !est.unknown && !est.known) return 'Free through your local relay.';
+  if (est.known) return `${prefix}: about ${formatUSD(est.micros)}.`;
+  if (est.local) return 'Free through your local relay.';
+  return 'Cost estimate not available yet.';
+}
+
+function askTargets() {
+  const one = $('askWho').value === 'model', seen = new Set(), on = [], off = new Map();
+  for (const a of house.agents) {
+    const k = `${a.data.provider}|${a.data.model}|${a.data.via || ''}`; if (one && seen.has(k)) continue; seen.add(k);
+    const w = route(a.data); if (w.ok) on.push(a); else off.set(k, w.text);
+  }
+  return { on, off };
+}
+function paintAsk() {
+  const { on, off } = askTargets(), q = $('askText').value.trim();
+  const est = on.length && q ? groupEstimate(on.map(a => estimateCall(a, [{ role: 'user', content: q }], 400))) : null;
+  const costNote = !est ? '' : est.known ? ` · about ${formatUSD(est.micros)}` : (est.local && !est.unknown ? ' · free via local relay' : ' · cost not estimated');
+  $('askGo').textContent = on.length ? `Send to ${on.length} resident${on.length > 1 ? 's' : ''}${costNote}` : 'No open lines';
+  $('askGo').disabled = !on.length;
+  const reasons = [...new Set([...off.values()])];
+  const box = $('askOff'); box.replaceChildren();
+  let txt = reasons.join(' ');
+  if (on.length && reasons.length) txt = `Open lines: ${on.length} resident${on.length > 1 ? 's' : ''} will answer. ${txt}`;
+  box.textContent = txt;
+  if (!lines.relay && reasons.some(t => t === messageFor('not_connected').text)) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Connect OpenRouter'; b.dataset.line = 'connect'; b.style.marginLeft = '8px'; b.style.minHeight = '36px'; b.style.padding = '4px 12px';
+    box.append(' ', b); wireLineButtons(box);
+  }
+}
+$('askAll').onclick = () => { cancelTour(); paintAsk(); $('assembly').showModal(); }; $('askWho').onchange = paintAsk; $('askClose').onclick = () => $('assembly').close();
+$('askText').addEventListener('input', paintAsk);
+$('assembly').addEventListener('close', () => { if ($('askGo').disabled) paintAsk(); });
+$('askForm').onsubmit = async e => {
+  e.preventDefault(); const t = $('askText').value.trim(), { on } = askTargets(); if (!t || !on.length) return;
+  if (imported && on.some(a => !roleAck.has(roleKey(a.data)))) { if (!(await ensureRoleAck(on[0]))) return; }
+  $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
+  await Promise.all([0, 1, 2].map(async () => { while (q.length) { const [a, p] = q.shift(); p.textContent = 'Thinking'; const t0 = performance.now(), r = await talk(a, t); p.textContent = r.error || r.text; if (!r.error) { const s = document.createElement('small'); s.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; p.after(s); } } })); paintAsk();
+};
+
+/* ---------- cost meter (F5) ---------- */
+function paintSpend() {
+  const el = $('spend'); if (!el) return;
+  const calls = lines.calls || 0, unpriced = lines.unpriced || 0;
+  el.textContent = calls ? `This visit: ${unpriced ? 'from ' : ''}${formatUSD(lines.spendMicros)} · ${calls} call${calls === 1 ? '' : 's'}` : 'This visit: $0.00';
+  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged.' : 'Estimated spend for this visit. Only connected accounts are charged.';
+}
+
+/* ---------- meeting room (F6) ---------- */
+const meetingRoom = () => [...house.rooms.values()].filter(r => r.slot.type === 'meeting').sort((a, b) => a.slot.floor - b.slot.floor || a.slot.reach - b.slot.reach)[0] || null;
+function defaultMeetingPick(open) {
+  const pick = [], seen = new Set();
+  for (const a of open) { const k = `${a.data.provider}|${a.data.model}`; if (!seen.has(k)) { seen.add(k); pick.push(a); } if (pick.length === 3) break; }
+  for (const a of open) if (pick.length < 3 && !pick.includes(a)) pick.push(a);
+  return pick;
+}
+function meetingEstimate(agents, q) {
+  const parts = [];
+  for (const a of agents) { parts.push(estimateCall(a, `Meeting question: ${q}`, 300)); parts.push(estimateCall(a, `Meeting question: ${q} ` + 'x'.repeat(1400), 250)); }
+  parts.push(estimateCall(agents[0], `Meeting question: ${q} ` + 'x'.repeat(2600), 300));
+  return groupEstimate(parts);
+}
+function openMeeting() {
+  if (!meeting.running) { meetSel = null; $('meetOut').replaceChildren(); }
+  paintMeet();
+  if (!$('meeting').open) $('meeting').showModal();
+}
+function paintMeet() {
+  const who = $('meetWho'); if (!who) return;
+  const room = meetingRoom();
+  const open = meeting.running ? meeting.participants.slice() : house.agents.filter(a => route(a.data).ok && !a.busy);
+  if (!meeting.running) {
+    if (!meetSel) meetSel = new Set(defaultMeetingPick(open).map(a => a.data.id));
+    const ids = new Set(open.map(a => a.data.id)); meetSel = new Set([...meetSel].filter(id => ids.has(id)));
+  } else meetSel = new Set(meeting.participants.map(a => a.data.id));
+  who.innerHTML = open.length ? open.map(a => {
+    const on = meetSel.has(a.data.id), full = !on && meetSel.size >= 3, dis = full || meeting.running;
+    return `<label><input type="checkbox" value="${esc(a.data.id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><span>${dot(a.data.provider)}<b>${esc(a.data.name)}</b> <small>${esc(a.data.model)}${a.busy && !meeting.running ? ' · busy' : ''}</small></span></label>`;
+  }).join('') : '<p class="sub">No resident has an open line yet. Connect OpenRouter or start the local relay first.</p>';
+  if (!meeting.running) who.querySelectorAll('input').forEach(cb => cb.onchange = () => { if (cb.checked) meetSel.add(cb.value); else meetSel.delete(cb.value); paintMeet(); });
+  const chosen = open.filter(a => meetSel.has(a.data.id)), q = $('meetText').value.trim();
+  const est = chosen.length === 3 ? meetingEstimate(chosen, q || 'question') : null;
+  const bits = [];
+  if (!room) bits.push('This house has no meeting room. Add one under Shared rooms and build the house first.');
+  else if (chosen.length !== 3) bits.push(open.length < 3 ? 'Three residents with an open line are needed for a meeting.' : `Choose three residents (${chosen.length} chosen).`);
+  if (est) bits.push(estimateText(est, 'Estimated cost for 7 calls'));
+  $('meetEst').textContent = bits.join(' ');
+  const ready = !!room && !!q && chosen.length === 3 && !meeting.running;
+  $('meetGo').disabled = !ready;
+  $('meetGo').textContent = ready && est?.known ? `Start meeting · about ${formatUSD(est.micros)}` : 'Start meeting';
+  $('meetStop').hidden = !meeting.running; $('meetStop').disabled = false;
+  $('meetClose').disabled = meeting.running; $('meetText').disabled = meeting.running;
+}
+async function startMeeting() {
+  if (meeting.running) return;
+  const q = $('meetText').value.trim(), room = meetingRoom();
+  const chosen = house.agents.filter(a => meetSel?.has(a.data.id)).slice(0, 3);
+  if (!q || !room || chosen.length !== 3) return;
+  for (const a of chosen) if (!(await ensureRoleAck(a))) return;
+  meeting.running = true; meeting.abort = new AbortController(); meeting.participants = chosen;
+  const signal = meeting.abort.signal, out = $('meetOut'); out.replaceChildren(); paintMeet();
+  const spots = room.spots.filter(s => s.kind === 'meeting'), used = new Set();
+  for (const a of chosen) { const sp = spots.find(s => !used.has(s) && (!s.busy || s.busy === a)); if (sp) { used.add(sp); a.goto(room, sp); } }
+  focusRoom(room);
+  const add = cls => { const el = document.createElement('article'); if (cls) el.className = cls; out.append(el); return el; };
+  const addText = (title, text) => { const el = add(); const h = document.createElement('h3'); h.textContent = title; const p = document.createElement('p'); p.textContent = text; el.append(h, p); out.append(el); return el; };
+  const addAnswer = (a, sub) => { const el = add(); const h = document.createElement('h3'); h.innerHTML = `${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(sub)}</small>`; const p = document.createElement('p'); p.textContent = 'Waiting…'; el.append(h, p); out.append(el); return el; };
+  const call = async (a, prompt, el) => {
+    if (signal.aborted) return { ok: false, aborted: true, text: '' };
+    const p = el.querySelector('p'); a.busy++; a.tag.classList.add('busy'); let text = '';
+    try {
+      const res = await ask(a, [{ role: 'user', content: prompt }], t => { text = t; p.textContent = t; }, signal);
+      text = res.text || text; p.textContent = text || '(empty answer)'; return { ok: true, text };
+    } catch (e) {
+      if (e?.name === 'AbortError') { if (text) p.textContent = text; return { ok: false, aborted: true, text }; }
+      return { ok: false, error: messageFor(e).text, text };
+    } finally { a.busy = Math.max(0, a.busy - 1); a.tag.classList.remove('busy'); }
+  };
+  const stopWith = msg => {
+    addText('Meeting stopped', msg);
+    meeting.running = false; meeting.abort = null; chosen.forEach(a => a.toDesk());
+    paintMeet(); if (sel?.agent && !$('say')?.value) paintCard();
+  };
+  const names = chosen.map(a => a.data.name), qline = `Meeting question: ${q}`;
+  try {
+    const r1 = chosen.map(a => addAnswer(a, 'first answer'));
+    const first = await Promise.all(chosen.map((a, i) => call(a, `${qline}\n\nGive your own answer in under 120 words. You are one of three residents (${names.join(', ')}) answering before you hear the others.`, r1[i])));
+    const fail1 = first.find(f => !f.ok); if (fail1) return stopWith(fail1.aborted ? 'Stopped.' : (fail1.error || 'A participant could not answer.'));
+    const t1 = chosen.map((a, i) => `${a.data.name}: ${first[i].text}`).join('\n\n');
+    const r2 = chosen.map(a => addAnswer(a, 'reply to the others'));
+    const second = await Promise.all(chosen.map((a, i) => call(a, `${qline}\n\nFirst answers:\n${t1}\n\nYou are ${a.data.name}. Reply to the other two residents: say what you agree with, what you dispute, and what the group should conclude. Under 100 words.`, r2[i])));
+    const fail2 = second.find(f => !f.ok); if (fail2) return stopWith(fail2.aborted ? 'Stopped.' : (fail2.error || 'A participant could not reply.'));
+    const t2 = chosen.map((a, i) => `${a.data.name}: ${second[i].text}`).join('\n\n');
+    const chair = chosen[0], fel = add('final'); fel.innerHTML = `<h3>${dot(chair.data.provider)}${esc(chair.data.name)} <small>agreed answer</small></h3>`; const fp = document.createElement('p'); fp.textContent = 'Writing the summary…'; fel.append(fp);
+    const sum = await call(chair, `${qline}\n\nFirst answers:\n${t1}\n\nReplies:\n${t2}\n\nYou are ${chair.data.name}. Write the meeting's single agreed answer for the visitor in under 180 words. Say where the group disagreed if it matters.`, fel);
+    if (!sum.ok) return stopWith(sum.aborted ? 'Stopped before a summary was written.' : (sum.error || 'The summary could not be written.'));
+    for (const a of chosen) a.messages.push({ role: 'note', content: `Meeting on “${q}”:\n${sum.text}` });
+    toast('The meeting ended with one agreed answer.');
+    meeting.running = false; meeting.abort = null; chosen.forEach(a => { a.dwell = 20; a.toDesk(); });
+    paintMeet(); if (sel?.agent && !$('say')?.value) paintCard();
+  } catch (e) { stopWith(messageFor(e).text); }
+}
+
+/* ---------- guided tour (F2) and picture (F3) ---------- */
+const TOUR_VISITED = 'phalanstere.tour.v1';
+function tourRooms() {
+  const byType = t => [...house.rooms.values()].filter(r => r.slot.type === t).sort((a, b) => a.slot.floor - b.slot.floor || a.slot.reach - b.slot.reach);
+  return { studio: house.agents[0]?.home || byType('studio')[0], shared: byType('library')[0] || byType('kitchen')[0] || byType('breakroom')[0] || byType('meeting')[0], meeting: byType('meeting')[0] };
+}
+function cancelTour() {
+  if (!touring) return;
+  touring = false; tourToken++; tourTimers.forEach(clearTimeout); tourTimers = []; $('tour').hidden = true;
+}
+function startTour() {
+  if (!house.group || !cfg) return;
+  cancelTour(); const token = ++tourToken, { studio, shared, meeting: mroom } = tourRooms();
+  touring = true; tourTimers = []; $('tour').hidden = false; safeStore.set(TOUR_VISITED, '1');
+  const show = text => { if (touring && token === tourToken) $('tourText').textContent = text; };
+  const at = (ms, fn) => tourTimers.push(setTimeout(() => { if (touring && token === tourToken) fn(); }, ms));
+  if (!calm) overview(false, 5);
+  show('Welcome to the phalanstère: a house for AI residents, built from one JSON file.');
+  if (studio) at(6000, () => { focusRoom(studio, 4); show('Each resident lives in a studio, with a desk, a bed and a lamp that lights when someone is home.'); });
+  if (shared) at(12000, () => { focusRoom(shared, 4); show(`${shared.label}: shared rooms bring everyone together. Kitchens, libraries, workshops and meeting rooms are all furnished.`); });
+  at(18000, () => { const a = house.agents.find(x => route(x.data).ok) || house.agents.find(x => x.data.role) || house.agents[0]; if (a) select({ agent: a }); show('Click a resident to read its role and talk. Exploring is free; replies need a connected account, and the key stays in your browser.'); });
+  if (mroom) at(24000, () => { select({ room: mroom }); show('The meeting room: call three residents to the table and they debate a question, then return one agreed answer.'); });
+  at(29500, () => { cancelTour(); select(null); overview(false, 2.5); toast('The tour is over. Explore wherever you like.'); });
+}
+function maybeTour() {
+  if (calm) { safeStore.set(TOUR_VISITED, '1'); return; }
+  if (safeStore.get(TOUR_VISITED) === '1') return;
+  if (/[?&]code=/.test(location.search)) return;
+  startTour();
+}
+function exportPicture() {
+  cancelTour();
+  try {
+    renderer.render(scene, camera);
+    renderer.domElement.toBlob(blob => {
+      if (!blob) { toast('The picture could not be made in this browser.'); return; }
+      const slug = (cfg?.name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'phalanstere';
+      const a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = slug + '.png'; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      toast('Picture saved as a PNG.');
+    }, 'image/png');
+  } catch { toast('This browser could not make a PNG of the view.'); }
+}
+
+/* ---------- name tags ---------- */
+function makeTag(a) { const t = document.createElement('div'); t.className = 'tag'; t.hidden = true; t.innerHTML = `${dot(a.data.provider)}<b></b>`; t.lastChild.textContent = a.data.name; $('tags').append(t); a.tag = t; }
+function placeTags() { const w = innerWidth, h = innerHeight, near = camera.position.distanceTo(controls.target); for (const a of house.agents) { const show = a.root.visible && (names || a.busy || sel?.agent === a || (sel?.room && a.room === sel.room && near < 14)); if (show) { tmp.copy(a.root.position); tmp.y += 1.45; tmp.project(camera); } const on = !!show && tmp.z < 1 && Math.abs(tmp.x) < 1.1; if (a.tag.hidden === on) a.tag.hidden = !on; if (on) a.tag.style.transform = `translate(${((tmp.x + 1) / 2 * w).toFixed(1)}px,${((1 - tmp.y) / 2 * h).toFixed(1)}px) translate(-50%,-100%)`; } }
+
+/* ---------- configuration panel ---------- */
+function openPanel(v) { $('panel').hidden = !v; $('open').setAttribute('aria-expanded', v); if (v && innerWidth <= 900) { sel = null; $('card').hidden = true; } }
+function tab(t) { for (const n of ['building', 'residents', 'file']) { $('t-' + n).setAttribute('aria-selected', n === t); $('p-' + n).hidden = n !== t; } if (t === 'file') { $('json').value = JSON.stringify(draft, null, 2); paintPresets(); } }
+for (const n of ['building', 'residents', 'file']) $('t-' + n).onclick = () => tab(n);
+$('open').onclick = () => { cancelTour(); openPanel($('panel').hidden); }; $('closePanel').onclick = () => openPanel(false); $('closeCard').onclick = () => { cancelTour(); select(null); overview(); }; $('home').onclick = () => { cancelTour(); select(null); overview(); };
+const stepper = (id, label, v, lo, hi, st = 1) => `<div class="step"><span id="${id}l">${label}</span><button data-s="${id}" data-d="${-st}" aria-label="Fewer: ${label}" ${v <= lo ? 'disabled' : ''}>−</button><output id="${id}">${v}</output><button data-s="${id}" data-d="${st}" aria-label="More: ${label}" ${v >= hi ? 'disabled' : ''}>+</button></div>`;
+const B = { floors: ['Floors', 1, 6], centralBays: ['Central bays', 3, 9, 2], wingBays: ['Bays per wing', 0, 5], agentsPerStudio: ['Residents per studio', 1, 2] };
+function touch() { $('build').disabled = JSON.stringify(draft) === JSON.stringify(cfg); $('undo').disabled = !past.length; const p = plan(draft), n = p.agents.length; $('forecast').textContent = `${p.slots.length} rooms on ${p.dims.floors} floor${p.dims.floors > 1 ? 's' : ''}, ${n} resident${n === 1 ? '' : 's'}`; }
+function paintPanel() {
+  $('p-building').innerHTML = `<label class="f">Name<input id="cName" maxlength="60" value="${esc(draft.name)}"></label><div class="seed"><label class="f">Seed<input id="cSeed" maxlength="24" value="${esc(draft.seed)}"></label><button id="roll">New seed</button></div><h3>Structure</h3>${Object.entries(B).map(([k, b]) => stepper('b-' + k, b[0], draft.building[k], b[1], b[2], b[3])).join('')}<h3>Shared rooms</h3>${COMMUNAL.map(t => stepper('r-' + t, ROOM_TYPES[t].plural, draft.rooms[t], 0, 6)).join('')}${Object.keys(draft.overrides).length ? `<button id="clearOv" class="plain">Clear ${Object.keys(draft.overrides).length} hand-made room changes</button>` : ''}`;
+  $('cName').oninput = e => { draft.name = e.target.value || 'Phalanstère'; touch(); }; $('cSeed').oninput = e => { draft.seed = e.target.value || '1'; touch(); }; $('roll').onclick = () => { draft.seed = String(Math.floor(Math.random() * 9000) + 1000); $('cSeed').value = draft.seed; touch(); }; if ($('clearOv')) $('clearOv').onclick = () => { draft.overrides = {}; paintPanel(); };
+  paintResidents(); touch();
+}
+function creditLine(st) {
+  if (!('limit' in st)) return 'Spending limit not read yet. Use Refresh credit to check it.';
+  if (st.creditLeft != null) {
+    const left = Number(st.creditLeft), lim = st.limit != null ? Number(st.limit) : null;
+    return `Credit left: $${left.toFixed(left < 1 ? 4 : 2)}${lim != null ? ` of $${lim.toFixed(2)}` : ''}.`;
+  }
+  return 'No spending limit is set on this connection. Set one in your OpenRouter account so a runaway loop cannot spend more than you intend.';
+}
+function paintResidents() {
+  const box = $('p-residents');
+  if (!$('accounts')) box.innerHTML = '<div id="accounts"></div><div id="resFields"></div>';
+  paintAccounts(); paintResFields();
+}
+function paintAccounts() {
+  const box = $('accounts'); if (!box) return;
+  const parts = [];
+  parts.push(`<p class="note">${lines.relay ? 'Your local relay is running. Replies use the keys on your computer.' : 'Exploring the house is free. Replies need a connected account, or the local relay on your own computer.'}</p>`);
+  if (lines.notice) parts.push(`<p class="line err" role="alert">${esc(lines.notice.text)}</p>`);
+  const or = lines.accounts.openrouter || { connected: false };
+  if (or.connected) {
+    parts.push(`<section class="acct" aria-label="OpenRouter account"><h3>OpenRouter <span class="pill on">Connected</span></h3><p>${esc(creditLine(or))}</p><p class="sub">${or.remembered ? 'Remembered on this device until you disconnect.' : 'Kept in this browser tab only. Closing the tab forgets the key.'}</p><label class="chk"><input type="checkbox" id="orRemember" ${or.remembered ? 'checked' : ''}>Remember on this device</label><div class="row"><button type="button" data-line="refresh">Refresh credit</button><button type="button" data-line="disconnect">Disconnect</button><a href="${accountUrl('openrouter')}" target="_blank" rel="noopener">Open OpenRouter</a></div></section>`);
+  } else {
+    parts.push(`<section class="acct" aria-label="OpenRouter account"><h3>OpenRouter <span class="pill">Not connected</span></h3><p class="sub">Sign in at openrouter.ai and pay only for what your residents use. The key stays in this browser.</p><button type="button" class="main" data-line="connect">Connect OpenRouter</button></section>`);
+  }
+  const ocRelay = lines.relay?.providers?.opencode?.ready;
+  parts.push(`<section class="acct" aria-label="OpenCode account"><h3>OpenCode <span class="pill">Local version only</span></h3><p class="sub">${ocRelay ? 'Your local relay has an OpenCode key and lists its paid models.' : 'OpenCode is available in the local version only: run local/phalanstere.py with OPENCODE_API_KEY. Free OpenCode models are never listed.'} <a href="${REPO_URL}" target="_blank" rel="noopener">Local version</a></p></section>`);
+  if (or.connected && draft?.agents?.length) {
+    const rows = draft.agents.map((g, i) => {
+      if ((g.via && g.via !== 'openrouter') || ['ollama', 'custom', 'opencode'].includes(g.provider)) return '';
+      const d = { ...g, group: i }, m = openRouterMapping(d);
+      if (m.state === 'loading') return `<div class="maprow"><b>${esc(g.name)}</b><small>Reading the live OpenRouter model list…</small></div>`;
+      if (m.state === 'error') return `<div class="maprow"><b>${esc(g.name)}</b><small>${esc(m.error || 'The live model list could not be read.')}</small></div>`;
+      if (m.state === 'ready' && !editingMap.has(i)) return `<div class="maprow"><b>${esc(g.name)} <small>${esc(m.model)}</small></b><small>${m.exact ? 'Matches the live OpenRouter list.' : 'Confirmed by you.'}</small><button type="button" data-map-edit="${i}">Change model</button></div>`;
+      return `<div class="maprow"><b>${esc(g.name)} <small>wanted: ${esc(g.model || 'any')}</small></b>${mappingPicker(d, 'panel-' + i)}</div>`;
+    }).join('');
+    if (rows) parts.push(`<h3>OpenRouter models for residents</h3><p class="sub">Nothing is guessed. Pick a model from OpenRouter's live list, then confirm it. Changes apply to the next reply.</p>${rows}`);
+  }
+  box.innerHTML = parts.join('');
+  wireLineButtons(box);
+  const rem = $('orRemember'); if (rem) rem.onchange = () => { setRemember('openrouter', rem.checked); paintAccounts(); };
+  box.querySelectorAll('[data-map-edit]').forEach(b => b.onclick = () => { editingMap.add(+b.dataset.mapEdit); paintAccounts(); });
+  box.querySelectorAll('[data-map-go]').forEach(go => go.onclick = () => {
+    const i = +go.dataset.idx, g = draft.agents[i]; if (!g) return;
+    const selEl = go.closest('.picker')?.querySelector('select[data-map-select]'); if (!selEl) return;
+    try { saveOpenRouterMapping({ ...g, group: i }, selEl.value); editingMap.delete(i); toast(`${g.name} will use ${selEl.value} through OpenRouter.`); paintAccounts(); if (sel?.agent && !$('say')?.value) paintCard(); }
+    catch (e) { toast(e.message || 'Choose a model from the live list.'); }
+  });
+}
+function paintResFields() {
+  const box = $('resFields'); if (!box) return;
+  box.innerHTML = `${draft.agents.map((g, i) => `<fieldset><legend>${dot(g.provider)}${esc(g.name)}</legend><div class="row2"><label class="f">Name<input id="g${i}name" data-g="${i}" data-k="name" maxlength="24" value="${esc(g.name)}"></label><label class="f">Provider<select id="g${i}prov" data-g="${i}" data-k="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${k === g.provider ? 'selected' : ''}>${p.label}</option>`).join('')}</select></label></div><label class="f">Model<input id="g${i}model" data-g="${i}" data-k="model" list="m-${g.provider}" value="${esc(g.model)}" autocapitalize="off" spellcheck="false"></label>${g.provider === 'openrouter' ? '<p class="note">Pick a model from the live list after connecting OpenRouter, or let it match a suggested model and confirm it under Accounts above.</p>' : g.provider === 'opencode' ? '<p class="note">OpenCode works through the local relay with OPENCODE_API_KEY. Paid models only.</p>' : ''}<label class="f">Role<textarea id="g${i}role" data-g="${i}" data-k="role" rows="2">${esc(g.role)}</textarea></label>${stepper('g-' + i, 'How many', g.count, 1, 20)}<button class="plain" data-rm="${i}">Remove ${esc(g.name)}</button></fieldset>`).join('')}<button id="addG">Add a resident</button>${Object.keys(PROVIDERS).map(p => `<datalist id="m-${p}"></datalist>`).join('')}`;
+  for (const p in PROVIDERS) if (draft.agents.some(g => g.provider === p)) Promise.resolve(models(p)).then(l => { const d = $('m-' + p); if (d) d.replaceChildren(...l.map(m => { const o = document.createElement('option'); o.value = m; return o; })); });
+  box.querySelectorAll('[data-g]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { const g = draft.agents[el.dataset.g], k = el.dataset.k; if (k === 'provider') { const old = PROVIDERS[g.provider]; g.provider = el.value; g.model = PROVIDERS[el.value].model; if (g.name === old.bot) g.name = PROVIDERS[el.value].bot; paintResidents(); touch(); } else g[k] = el.value || (k === 'name' ? PROVIDERS[g.provider].bot : k === 'model' ? PROVIDERS[g.provider].model : ''); touch(); }));
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { draft.agents.splice(+b.dataset.rm, 1); paintResidents(); touch(); });
+  $('addG').disabled = draft.agents.reduce((s, g) => s + g.count, 0) >= MAX_AGENTS; $('addG').onclick = () => { const used = new Set(draft.agents.map(g => g.provider)), p = Object.keys(PROVIDERS).find(k => !used.has(k)) || 'anthropic'; draft.agents.push({ name: PROVIDERS[p].bot, provider: p, model: PROVIDERS[p].model, count: 1, role: '' }); paintResidents(); touch(); $('g' + (draft.agents.length - 1) + 'name').focus(); };
+}
+$('panel').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; const id = b.dataset.s, [kind, key] = [id[0], id.slice(2)], obj = kind === 'b' ? draft.building : kind === 'r' ? draft.rooms : draft.agents[key], k = kind === 'g' ? 'count' : key, [lo, hi] = kind === 'b' ? [B[key][1], B[key][2]] : kind === 'r' ? [0, 6] : [1, 20]; let v = Math.max(lo, Math.min(hi, obj[k] + +b.dataset.d)); if (kind === 'g' && v > obj[k] && draft.agents.reduce((s, g) => s + g.count, 0) >= MAX_AGENTS) { toast(`The house holds ${MAX_AGENTS} residents at most.`); v = obj[k]; } obj[k] = v; $(id).textContent = v; const [m, p] = $(id).parentNode.querySelectorAll('button'); m.disabled = v <= lo; p.disabled = v >= hi; touch(); });
+function commit(raw, opts = {}) { const { config, notes } = normalize(raw); if (cfg) past.push(cfg); if (past.length > 30) past.shift(); return build(config, { ...opts, notes: [...(opts.notes || []), ...notes] }); }
+$('build').onclick = () => { commit(draft); if (innerWidth <= 900) openPanel(false); }; $('undo').onclick = () => { if (past.length) build(past.pop()); };
+
+/* file and presets */
+async function readFile(f) { if (!f) return; try { if (f.size > 1e6) throw new Error('That file is over 1 MB, which is too large for a house plan.'); let raw; try { raw = JSON.parse(await f.text()); } catch (e) { throw new Error(`${f.name} is not valid JSON. ${e.message}`); } $('fileErr').textContent = ''; await commit(raw, { imported: true, notes: [`Built from ${f.name}.`] }); tab('file'); } catch (e) { openPanel(true); tab('file'); $('fileErr').textContent = e.message; } }
+$('file').onchange = e => { readFile(e.target.files[0]); e.target.value = ''; }; addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); document.body.classList.add('drag'); } }); addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); }); addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); readFile(e.dataTransfer.files[0]); });
+$('applyJson').onclick = () => { let raw; try { raw = JSON.parse($('json').value); } catch (e) { $('fileErr').textContent = 'This is not valid JSON. ' + e.message; return; } try { commit(raw, { imported: true }).then(() => tab('file')); $('fileErr').textContent = ''; } catch (e) { $('fileErr').textContent = e.message; } };
+$('copyJson').onclick = () => navigator.clipboard.writeText($('json').value).then(() => toast('Copied.'), () => { $('json').select(); toast('Copying was blocked. The text is selected, so press Ctrl+C.'); }); $('saveJson').onclick = () => download('phalanstere-config.json', $('json').value).catch(() => toast('The download did not go through. Use Copy instead.'));
+$('shareLink').onclick = async () => {
+  try {
+    const url = await makeShareUrl(normalize(cfg).config);
+    try { await navigator.clipboard.writeText(url); toast('Share link copied. It opens this house in another browser.'); }
+    catch { window.prompt('Copy this share link:', url); }
+  } catch (e) { toast(e.message || 'The share link could not be made.'); }
+};
+async function paintPresets() {
+  let saved = []; try { saved = await listPresets(); } catch { toast('Saved presets could not be read.'); } const box = $('presets'); box.replaceChildren(); $('presetWhere').textContent = `New presets are saved ${presetHome()}.`;
+  const row = (p, own) => { const r = document.createElement('div'); r.className = 'preset'; const b = document.createElement('button'); b.textContent = p.name; const a = expandAgents(normalize(p.config).config).length, s = document.createElement('small'); s.textContent = `${a} resident${a === 1 ? '' : 's'}`; b.append(s); b.onclick = () => { $('fileErr').textContent = ''; return commit(p.config, { imported: false }).then(() => tab('file')); }; r.append(b); if (own) { const x = document.createElement('button'); x.textContent = 'Delete'; x.className = 'plain'; x.onclick = async () => { if (x.dataset.sure) { try { await deletePreset(p); } catch (e) { toast(e.message || 'It could not be deleted.'); } paintPresets(); } else { x.dataset.sure = 1; x.textContent = 'Really delete?'; } }; r.append(x); } box.append(r); };
+  for (const p of saved) try { row(p, true); } catch { /* unreadable preset */ } PRESETS.forEach(p => row(p));
+}
+$('savePreset').onsubmit = async e => { e.preventDefault(); const n = $('presetName').value.trim(); if (!n) return; try { toast(await savePreset(n, normalize(draft).config)); $('presetName').value = ''; paintPresets(); } catch (x) { toast(x.message); } };
+
+/* ---------- bottom bar ---------- */
+function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
+$('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
+$('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
+$('tourSkip').onclick = () => { cancelTour(); select(null); overview(false, .8); };
+$('meet').onclick = () => { cancelTour(); openMeeting(); };
+$('meetForm').onsubmit = e => { e.preventDefault(); startMeeting(); };
+$('meetText').addEventListener('input', paintMeet);
+$('meetStop').onclick = () => meeting.abort?.abort();
+$('meetClose').onclick = () => { if (!meeting.running) $('meeting').close(); };
+$('meeting').addEventListener('cancel', e => { if (meeting.running) e.preventDefault(); });
+$('aboutBtn').onclick = () => $('about').showModal(); $('aboutClose').onclick = () => $('about').close();
+let toastT; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 3500 + t.length * 45); }
+function paintStats() { const P = house.plan; $('stats').textContent = `${P.agents.length} resident${P.agents.length === 1 ? '' : 's'} in ${P.slots.length} rooms`; }
+addEventListener('keydown', e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') { cancelTour(); select(null); overview(); } else if (touring) return; else if (sel && e.key === 'ArrowRight') step(1); else if (sel && e.key === 'ArrowLeft') step(-1); });
+
+/* ---------- frame ---------- */
+const clk = new THREE.Clock(); let time = 0, slow = 0, frames = 0, last = 0;
+function frame(dt) {
+  time += dt; clockU.uT.value = calm ? 0 : time;
+  if (house.drops.length) { for (const q of house.drops) { q.t += dt; if (q.t < 0) continue; q.obj.visible = true; const k = Math.min(1, q.t / .55), e = 1 - Math.pow(1 - k, 3); q.obj.position.y = q.y + 7 * (1 - e); q.done = k >= 1; } house.drops = house.drops.filter(q => !q.done); renderer.shadowMap.needsUpdate = true; }
+  if (fly) { fly.k = Math.min(1, fly.k + dt / (fly.dur || 1.15)); const k = fly.k, e = k * k * k * (k * (6 * k - 15) + 10); camera.position.lerpVectors(fly.p0, fly.p1, e); controls.target.lerpVectors(fly.t0, fly.t1, e); if (k >= 1) fly = null; }
+  controls.update(); if (camera.position.y < .5) camera.position.y = .5; const want = insets().shift; const wantY = innerWidth <= 900 && !$('card').hidden ? innerHeight * .25 : 0, ek = calm ? 1 : Math.min(1, dt * 6); offX += (want - offX) * ek; offY += (wantY - offY) * ek; Math.abs(offX) + offY > .5 ? camera.setViewOffset(innerWidth, innerHeight, offX, offY, innerWidth, innerHeight) : camera.view && camera.clearViewOffset();
+  for (const r of house.rooms.values()) r.count = 0; for (const a of house.agents) { a.update(calm && !a.busy ? 0 : dt, time); if (a.state !== 'walk' || a.path.length < 4) a.room.count++; }
+  for (const r of house.rooms.values()) { const on = r.count ? 1 : 0, goal = .42 + sky.night * (on || r.slot.type === 'stairs' ? 1.15 : .02); r.lit += (goal - r.lit) * Math.min(1, dt * 3); r.lampU.uLampI.value = r.lit * 2.1; const busy = r.slot.agents.length && house.agents.some(a => a.room === r && a.home === r && a.spot?.kind === 'desk' && a.state !== 'walk'), g = busy || (r.slot.type !== 'studio' && on) ? 1 : .22; r.screenOn.value += (g - r.screenOn.value) * Math.min(1, dt * 4); }
+  for (const a of house.agents) a.u.uLampI.value = .55 + sky.night * .5;
+  const o = hover?.room || (sel?.room && camera.position.distanceTo(controls.target) > 14 ? sel.room : null); outline.visible = !!o; if (o) { outline.matrixAutoUpdate = false; outline.matrix.copy(o.matrix).multiply(new THREE.Matrix4().makeTranslation(0, H / 2 - .1, -D / 2)); }
+  if (house.hands) { const n = new Date(); house.hands[0].rotation.z = -((n.getHours() % 12) + n.getMinutes() / 60) * Math.PI / 6; house.hands[1].rotation.z = -(n.getMinutes() + n.getSeconds() / 60) * Math.PI / 30; }
+  const J = jets.userData.at; if (J) { const p = jets.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const u = (time * .7 + i * .618) % 1, a = i * 2.4, v = .55 + (i % 5) * .13; p.setXYZ(i, J.x + Math.cos(a) * v * u * 1.7, J.y + u * 3.1 - u * u * 5.1, J.z + Math.sin(a) * v * u * 1.7); } p.needsUpdate = true; }
+  placeTags(); renderer.render(scene, camera);
+}
+function loop() { requestAnimationFrame(loop); const dt = Math.min(.1, clk.getDelta()); if (self.__still) return; frame(dt); if (++frames > 40 && !house.drops.length) { slow = slow * .95 + dt * .05; if (slow > .036 && ratio > .7 && time - last > 4) { ratio = Math.max(.7, ratio * .8); renderer.setPixelRatio(ratio); resize(); last = time; } } if (sel?.agent && $('doing') && frames % 20 === 0) $('doing').textContent = sel.agent.doing(); if (sel?.room && $('here') && frames % 60 === 0) { const L = house.agents.filter(a => a.room === sel.room && a.state !== 'walk'), k = L.map(a => a.data.id).join(); if ($('here').dataset.k !== k) { $('here').dataset.k = k; $('here').innerHTML = L.map(agentRow).join('') || '<p class="sub">Nobody at the moment.</p>'; $('here').querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) })); } } }
+
+function onAccountChange() {
+  paintSpend(); paintAccounts();
+  if (sel?.agent) { const a = sel.agent; if (!a.busy && !$('say')?.value) paintCard(); else updateTalk(a); }
+  if ($('assembly').open) paintAsk();
+  if ($('meeting').open) paintMeet();
+  if (!$('p-file').hidden) paintPresets();
+  if (!$('p-residents').hidden && !$('resFields')?.contains(document.activeElement)) paintResFields();
+}
+async function openSharedHouse(hash) {
+  let raw; try { raw = await readShareHash(hash); } catch (e) { toast(e.message || 'That share link could not be opened.'); return; }
+  let n; try { n = normalize(raw); } catch (e) { toast('That share link does not hold a valid house.'); return; }
+  cancelTour(); await commit(n.config, { imported: true, notes: ['Opened from a shared link.'] });
+}
+addEventListener('hashchange', () => { if (location.hash.startsWith('#h=')) openSharedHouse(location.hash); });
+
+async function start(saved) {
+  resize(); const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches); setHour(dark ? 21 : 10);
+  let raw = null, wasImported = false, fromShare = false;
+  if (location.hash.startsWith('#h=')) {
+    try { raw = await readShareHash(location.hash); wasImported = true; fromShare = true; }
+    catch (e) { toast(e.message || 'That share link could not be opened.'); }
+  }
+  if (!raw) fromShare = false;
+  if (!raw && saved?.cfg) { raw = saved.cfg; wasImported = !!saved.imported; }
+  if (!raw) try { raw = JSON.parse(localStorage.getItem('phalanstere.last')); wasImported = localStorage.getItem('phalanstere.last.imported') === '1'; } catch { /* */ }
+  openPanel(innerWidth > 1100); tab('building');
+  let n; try { n = normalize(raw || PRESETS[0].config); } catch { n = normalize(PRESETS[0].config); wasImported = false; fromShare = false; }
+  await build(n.config, { imported: wasImported, notes: fromShare ? ['Opened from a shared link.'] : [] });
+  if (saved?.draft) { draft = normalize(saved.draft).config; paintPanel(); }
+  self.claude?.hot?.snapshot?.(() => ({ cfg, draft }));
+  connect(onAccountChange, paintSpend);
+  if (!fromShare) maybeTour();
+  loop();
+}
+self.__ph = { house, frame, select, setHour, overview, renderer, camera, controls, focusRoom, commit, lines, startTour, exportPicture, openMeeting, startMeeting, paintAsk, get cfg() { return cfg; }, get touring() { return touring; }, get imported() { return imported; } };
+self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? {});

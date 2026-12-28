@@ -1,0 +1,452 @@
+// How the house talks to models, and where presets are kept.
+//  1. The local relay (local/phalanstere.py): every provider, keys from the environment.
+//  2. Connected browser accounts (OpenRouter first): the visitor's own key and credit.
+//  3. On claude.ai: Claude residents can answer through the page itself.
+//  4. Neither: residents still live here, but say plainly that no line is open.
+//
+// `main.js` talks to models only through route(provider) and ask(agent, history, onText, signal).
+import { PROVIDERS, REPO_URL } from './config.js';
+import { LineError, messageFor } from './messages.js';
+import * as openrouter from './accounts/openrouter.js';
+import * as opencode from './accounts/opencode.js';
+
+export const accounts = { openrouter, opencode };
+// Order matters: OpenRouter first, OpenCode second, direct keys third (Phase 2b).
+export const browserAccounts = [openrouter, opencode].filter(a => a.browserAvailable);
+export const localOnlyAccounts = [opencode].filter(a => !a.browserAvailable);
+
+export const lines = {
+  relay: null, sample: null, db: null, downloads: null, models: {},
+  accounts: {}, openrouterModels: [], openrouterModelsError: null,
+  spendMicros: 0, calls: 0, unpriced: 0, notice: null, lastUsed: {},
+};
+const KEY = 'phalanstere.presets.v1';
+const MAP_KEY = 'phalanstere.openrouter.models.v1';
+let onChangeFn = null, onSpendFn = null;
+let mapMem = {};
+let opencodeModelsCache = [];
+
+function readMap() {
+  try {
+    if (globalThis.localStorage) {
+      const parsed = JSON.parse(globalThis.localStorage.getItem(MAP_KEY) || '{}');
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch { /* private mode */ }
+  return mapMem;
+}
+function writeMap(map) {
+  mapMem = map;
+  try { if (globalThis.localStorage) globalThis.localStorage.setItem(MAP_KEY, JSON.stringify(map)); } catch { /* fall back to memory */ }
+}
+
+function snapshotAccounts() {
+  lines.accounts = {};
+  for (const acc of [openrouter, opencode]) lines.accounts[acc.id] = acc.status();
+}
+function notify() {
+  snapshotAccounts();
+  onChangeFn?.();
+}
+function notifySpend() { onSpendFn?.(); }
+
+// Test seam: forget cached state between tests.
+export function resetStateForTests() {
+  lines.relay = null; lines.sample = null; lines.models = {}; lines.accounts = {};
+  lines.openrouterModels = []; lines.openrouterModelsError = null; lines.notice = null;
+  lines.spendMicros = 0; lines.calls = 0; lines.unpriced = 0; lines.lastUsed = {};
+  mapMem = {}; opencodeModelsCache = []; onChangeFn = null; onSpendFn = null;
+}
+
+export async function connect(onChange, onSpend) {
+  if (onChange) onChangeFn = onChange;
+  if (onSpend) onSpendFn = onSpend;
+  // A static host answers ./ normally, so no 404 appears in the console. Only the
+  // local relay signs its responses; when this header is present, ask it for providers.
+  try {
+    const probe = await fetch('./', { cache: 'no-store' });
+    if (probe.ok && probe.headers.get('x-phalanstere-relay') === '1') {
+      const r = await fetch('api/health', { cache: 'no-store' });
+      if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+        const j = await r.json();
+        if (j.app === 'phalanstere') lines.relay = j;
+      }
+    }
+  } catch { /* no relay on this address */ }
+
+  // Finish an OpenRouter sign-in return before painting the Accounts panel.
+  lines.notice = null;
+  if (openrouter.status().connected || /[?&](code|error)=/.test(globalThis.location?.search || '')) {
+    try {
+      const res = await openrouter.resume();
+      if (res?.resumed && !res.connected && res.error) lines.notice = { code: 'key_rejected', text: 'OpenRouter sign-in was cancelled.', button: messageFor('not_connected').button };
+    } catch (e) {
+      lines.notice = messageFor(e);
+    }
+  }
+  await refreshOpenRouter(false);
+  snapshotAccounts();
+  onChangeFn?.();
+  if (globalThis.self?.claude?.use) for (const n of ['sample', 'db', 'downloads']) globalThis.self.claude.use(n).then(v => { lines[n] = v; onChangeFn?.(n); }).catch(() => {});
+}
+
+async function refreshOpenRouter(doNotify = true) {
+  if (doNotify) lines.notice = null;
+  if (!openrouter.status().connected) {
+    lines.openrouterModels = []; lines.openrouterModelsError = null;
+    if (doNotify) notify();
+    return;
+  }
+  try { await openrouter.refreshKeyInfo(); }
+  catch (e) { lines.notice = messageFor(e); }
+  if (openrouter.status().connected) {
+    try {
+      lines.openrouterModels = await openrouter.models();
+      lines.openrouterModelsError = null;
+    } catch (e) {
+      lines.openrouterModelsError = e;
+      lines.notice = lines.notice || messageFor(e);
+    }
+  } else {
+    lines.openrouterModels = []; lines.openrouterModelsError = null;
+  }
+  if (doNotify) notify();
+}
+
+export async function connectAccount(id, arg) {
+  const acc = accounts[id];
+  if (!acc) return;
+  lines.notice = null;
+  if (id === 'openrouter') {
+    try { await openrouter.connect(); }
+    catch (e) { lines.notice = messageFor(e); notify(); }
+    return;
+  }
+  if (!acc.browserAvailable) {
+    lines.notice = { code: 'local_only', text: acc.unavailableReason || `${acc.label} is available in the local version only.`, button: null };
+    notify();
+    return;
+  }
+  try {
+    await acc.connect(arg?.key, arg);
+    await acc.models?.().catch(() => {});
+    lines.models = {};
+  } catch (e) {
+    lines.notice = messageFor(e);
+  }
+  notify();
+}
+
+export async function refreshAccount(id) {
+  if (id === 'openrouter') return refreshOpenRouter(true);
+  notify();
+}
+
+export function disconnectAccount(id) {
+  const acc = accounts[id];
+  if (!acc) return;
+  try { acc.disconnect(); } catch { /* ignore */ }
+  lines.notice = null;
+  lines.models = {};
+  if (id === 'openrouter') { lines.openrouterModels = []; lines.openrouterModelsError = null; }
+  if (id === 'opencode') opencodeModelsCache = [];
+  notify();
+}
+
+export function setRemember(id, on) {
+  accounts[id]?.setRemember?.(!!on);
+  notify();
+}
+
+/* ---------- routing ---------- */
+
+const OR_PREFIX = { anthropic: 'anthropic', openai: 'openai', xai: 'x-ai', google: 'google', nvidia: 'nvidia' };
+const mapKey = d => `${d.provider}|${d.model || ''}`;
+
+function tokensOf(text) {
+  return String(text || '').toLowerCase().split(/[^a-z0-9.]+/).filter(t => t && !['latest', 'chat', 'preview'].includes(t));
+}
+
+export function rankOpenRouterCandidates(d, list) {
+  const prefix = OR_PREFIX[d.provider] || null;
+  const pool = prefix ? list.filter(m => m.id.startsWith(prefix + '/')) : [];
+  const use = pool.length ? pool : list;
+  const wanted = String(d.model || '').toLowerCase();
+  const tokens = tokensOf(wanted).filter(t => t !== prefix && t !== d.provider);
+  const score = m => {
+    const id = m.id.toLowerCase(), name = m.name.toLowerCase();
+    const base = id.split('/').slice(1).join('/') || id;
+    let s = 0;
+    if (wanted && (id === wanted || base === wanted)) s += 1000;
+    if (wanted && (base.startsWith(wanted) || wanted.startsWith(base))) s += 120;
+    for (const t of tokens) {
+      if (id.includes(t)) s += 12;
+      if (name.includes(t)) s += 5;
+    }
+    return s;
+  };
+  return use.map(m => ({ m, s: score(m) }))
+    .sort((a, b) => b.s - a.s || a.m.id.localeCompare(b.m.id))
+    .map(x => x.m);
+}
+
+// Sync view of how a resident maps to an OpenRouter model, using the cached live list.
+export function openRouterMapping(d) {
+  if (!openrouter.status().connected) return { state: 'disconnected' };
+  const list = lines.openrouterModels;
+  if (!list.length) {
+    if (lines.openrouterModelsError) return { state: 'error', error: lines.openrouterModelsError.message || 'The model list could not be read.' };
+    return { state: 'loading' };
+  }
+  const byId = new Map(list.map(m => [m.id, m]));
+  const confirmed = readMap()[mapKey(d)];
+  if (confirmed && byId.has(confirmed)) return { state: 'ready', model: confirmed, record: byId.get(confirmed), confirmed: true };
+  const model = String(d.model || '');
+  if (model && byId.has(model)) return { state: 'ready', model, record: byId.get(model), exact: true };
+  const candidates = rankOpenRouterCandidates(d, list);
+  return { state: 'needs-confirm', candidates, suggested: candidates[0] || null, key: mapKey(d) };
+}
+
+export function saveOpenRouterMapping(d, modelId) {
+  if (!lines.openrouterModels.some(m => m.id === modelId)) throw new Error('Choose a model from the live OpenRouter list.');
+  const map = { ...readMap(), [mapKey(d)]: modelId };
+  writeMap(map);
+  lines.models = {};
+  return modelId;
+}
+
+export function clearOpenRouterMapping(d) {
+  const map = { ...readMap() };
+  delete map[mapKey(d)];
+  writeMap(map);
+  lines.models = {};
+}
+
+function relayReady(provider) {
+  return !!lines.relay?.providers?.[provider]?.ready;
+}
+
+// In the local relay, a resident with via "opencode" uses the relay's OpenCode route.
+function relayProviderFor(d) {
+  return d.via === 'opencode' && relayReady('opencode') ? 'opencode' : d.provider;
+}
+
+function notConnected() {
+  const m = messageFor('not_connected');
+  return { ok: false, code: 'not_connected', text: m.text, button: m.button };
+}
+
+export function route(p) {
+  const d = typeof p === 'string' ? { provider: p } : (p || {});
+  const provider = d.provider;
+  if (relayReady(relayProviderFor(d))) return { ok: true, via: 'relay', provider: relayProviderFor(d), text: 'Connected through your relay' };
+  if (provider === 'anthropic' && lines.sample) return { ok: true, via: 'page', text: 'Answers through this page, using your Claude account' };
+
+  // OpenCode is local-only while browser access and permission are unconfirmed.
+  if ((provider === 'opencode' || d.via === 'opencode') && !opencode.browserAvailable) {
+    return {
+      ok: false, code: 'opencode_local_only',
+      text: 'OpenCode is available in the local version only. Run local/phalanstere.py from the repository to use your OpenCode key.',
+      link: REPO_URL,
+    };
+  }
+  if (provider === 'ollama') {
+    return {
+      ok: false, code: 'local_only',
+      text: 'Ollama works only through the local relay. Start it from the repository to use models on your computer.',
+      link: REPO_URL,
+    };
+  }
+  if (provider === 'custom' || d.via === 'direct') {
+    return {
+      ok: false, code: 'local_only',
+      text: 'Custom endpoints and direct provider keys work only through the local relay. Start it from the repository.',
+      link: REPO_URL,
+    };
+  }
+
+  for (const acc of browserAccounts) {
+    if (d.via && d.via !== acc.id) continue;
+    const st = acc.status();
+    if (!st.connected) continue;
+    if (acc.id === 'openrouter') {
+      const m = openRouterMapping(d);
+      if (m.state === 'ready') return { ok: true, via: 'account', account: 'openrouter', model: m.model, text: `Connected through your OpenRouter account (${m.model})` };
+      if (m.state === 'loading') return { ok: false, code: 'loading', pending: true, account: 'openrouter', text: 'Reading the OpenRouter model list…' };
+      if (m.state === 'error') return { ok: false, code: 'model_list_failed', account: 'openrouter', text: `Could not read the OpenRouter model list: ${m.error}` };
+      return { ok: false, code: 'model_not_mapped', account: 'openrouter', text: `OpenRouter is connected. Confirm which live OpenRouter model ${d.name || 'this resident'} should use below.` };
+    }
+    if (acc.id === 'opencode') {
+      if (!d.model) return { ok: false, code: 'model_not_mapped', account: 'opencode', text: 'Choose an OpenCode paid model for this resident.' };
+      return { ok: true, via: 'account', account: 'opencode', model: d.model, text: `Connected through your OpenCode account (${d.model})` };
+    }
+  }
+  return notConnected();
+}
+
+async function ensureOpenRouterModels() {
+  if (lines.openrouterModels.length) return lines.openrouterModels;
+  try {
+    lines.openrouterModels = await openrouter.models();
+    lines.openrouterModelsError = null;
+    notify();
+    return lines.openrouterModels;
+  } catch (e) {
+    lines.openrouterModelsError = e;
+    lines.notice = lines.notice || messageFor(e);
+    notify();
+    throw e;
+  }
+}
+
+export async function models(p) {
+  if (lines.relay?.providers?.[p]?.ready) {
+    if (!lines.models[p]) lines.models[p] = fetch('api/models?provider=' + p).then(r => r.json()).then(j => j.models?.length ? j.models : PROVIDERS[p].models).catch(() => PROVIDERS[p].models);
+    return lines.models[p];
+  }
+  if (openrouter.status().connected) {
+    try {
+      const list = lines.openrouterModels.length ? lines.openrouterModels : await ensureOpenRouterModels();
+      if (p === 'openrouter') return list.map(m => m.id);
+      const prefix = OR_PREFIX[p];
+      if (prefix) {
+        const ids = list.filter(m => m.id.startsWith(prefix + '/')).map(m => m.id);
+        if (ids.length) return ids;
+      }
+    } catch { /* fall back to the static list */ }
+  }
+  if (p === 'opencode' && opencode.browserAvailable && opencode.status().connected) {
+    try { const list = await opencode.models(); opencodeModelsCache = list; return list.map(m => m.id); } catch { /* fall through */ }
+  }
+  return PROVIDERS[p]?.models || [];
+}
+
+/* ---------- asking ---------- */
+
+function estimateTokens(text) { return Math.max(1, Math.ceil(String(text || '').length / 4)); }
+
+function pricingFor(account, model) {
+  let rec = null;
+  if (account === 'openrouter') rec = lines.openrouterModels.find(m => m.id === model) || null;
+  if (account === 'opencode') rec = opencodeModelsCache.find(m => m.id === model) || null;
+  if (!rec || rec.promptPerM == null || rec.completionPerM == null) return null;
+  return { promptPerM: rec.promptPerM, completionPerM: rec.completionPerM };
+}
+
+function recordUsage(agent, r, out, messages, system) {
+  let micros = 0, known = false;
+  if (Number.isFinite(out.costUsd)) {
+    micros = Math.round(out.costUsd * 1e6); known = true;
+  } else {
+    const price = pricingFor(r.account, r.model);
+    if (price) {
+      const chars = (system?.length || 0) + (messages || []).reduce((s, m) => s + String(m.content || '').length, 0);
+      const inp = Number.isFinite(out.inputTokens) ? out.inputTokens : estimateTokens(' '.repeat(chars));
+      const outp = Number.isFinite(out.outputTokens) ? out.outputTokens : estimateTokens(out.text || '');
+      micros = Math.round(inp * price.promptPerM + outp * price.completionPerM);
+      known = true;
+    }
+  }
+  lines.calls++;
+  lines.spendMicros += micros;
+  if (!known) lines.unpriced = (lines.unpriced || 0) + 1;
+  lines.lastUsed[agent.data.id] = { via: r.via, account: r.account, model: r.model, micros, known, inputTokens: out.inputTokens ?? null, outputTokens: out.outputTokens ?? null, at: Date.now() };
+  notifySpend();
+  return known ? micros : 0;
+}
+
+export async function ask(agent, history, onText, signal) {
+  const d = agent.data;
+  const system = `You are ${d.name}.${d.role ? ' ' + d.role : ''}`;
+  const messages = history.filter(m => m.role !== 'note').map(({ role, content }) => ({ role, content: String(content) }));
+  let r = route(d);
+  if (!r.ok && (r.code === 'loading' || r.code === 'model_list_failed')) {
+    try { await ensureOpenRouterModels(); } catch { /* handled by route below */ }
+    r = route(d);
+  }
+  if (!r.ok) {
+    if (r.button) throw new LineError(r.code, {});
+    throw new Error(r.text);
+  }
+  if (r.via === 'page') {
+    const m = messages.map(x => ({ ...x })); while (m.length && m[0].role !== 'user') m.shift(); m[0].content = `${system}\n\n${m[0].content}`;
+    const out = await lines.sample(m, { model: d.model, modelTier: 'default', cache: false, signal, onText: x => onText?.(x.text) }); return { text: out.text, model: out.modelApplied === false ? 'Claude (page default)' : d.model };
+  }
+  if (r.via === 'relay') {
+    const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ provider: r.provider || d.provider, model: d.model, system, messages, temperature: d.temperature }) });
+    const j = await res.json().catch(() => ({ error: `The relay answered with status ${res.status}.` })); if (!res.ok || j.error) throw new Error(j.error || `Status ${res.status}`); return j;
+  }
+  const acc = accounts[r.account];
+  if (!acc) throw new Error('That account is not available.');
+  let out;
+  try {
+    out = await acc.send({
+      model: r.model, system, messages, signal, temperature: d.temperature,
+      onText: onText ? t => onText(t) : undefined,
+    });
+  } catch (e) {
+    // A rejected key is forgotten by the account; repaint everything that showed it as connected.
+    if (e?.code === 'key_rejected') notify();
+    throw e;
+  }
+  const costMicros = recordUsage(agent, r, out, messages, system);
+  return { text: out.text, model: r.model, inputTokens: out.inputTokens ?? null, outputTokens: out.outputTokens ?? null, costMicros, account: r.account };
+}
+
+/* ---------- cost estimates (F5) ---------- */
+
+export function formatUSD(micros) {
+  const usd = Math.max(0, Number(micros) || 0) / 1e6;
+  if (usd === 0) return '$0.00';
+  if (usd < 0.01) return '$' + usd.toFixed(4);
+  if (usd < 1) return '$' + usd.toFixed(3);
+  return '$' + usd.toFixed(2);
+}
+
+// Estimated cost of one call. historyOrText is an array of messages or a string.
+export function estimateCall(agentOrData, historyOrText, outputTokens = 400) {
+  const d = agentOrData?.data || agentOrData || {};
+  const r = route(d);
+  if (!r.ok) return { micros: 0, known: false, local: false };
+  if (r.via === 'relay' || r.via === 'page') return { micros: 0, known: false, local: true };
+  const system = `You are ${d.name || ''}.${d.role ? ' ' + d.role : ''}`;
+  let chars = system.length;
+  if (Array.isArray(historyOrText)) for (const m of historyOrText) { if (m && m.role !== 'note') chars += String(m.content || '').length; }
+  else chars += String(historyOrText || '').length;
+  const price = pricingFor(r.account, r.model);
+  if (!price) return { micros: 0, known: false, local: false };
+  const inputTokens = estimateTokens(' '.repeat(chars));
+  const micros = Math.round(inputTokens * price.promptPerM + outputTokens * price.completionPerM);
+  return { micros, known: true, local: false, inputTokens, outputTokens };
+}
+
+export function groupEstimate(parts) {
+  const micros = parts.reduce((s, p) => s + (p.known ? p.micros : 0), 0);
+  const known = parts.length > 0 && parts.every(p => p.known);
+  const local = parts.some(p => p.local);
+  const unknown = parts.some(p => !p.known && !p.local);
+  return { micros, known, local, unknown };
+}
+
+/* ---------- presets ---------- */
+
+const local = {
+  all() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } },
+  put(l) { try { localStorage.setItem(KEY, JSON.stringify(l)); return true; } catch { return false; } },
+};
+const slug = n => n.trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'house';
+export const presetHome = () => lines.relay ? 'in the presets folder beside local/phalanstere.py' : lines.db ? 'with this page' : 'in this browser';
+export async function listPresets() {
+  let far = []; if (lines.relay) far = (await (await fetch('api/presets')).json()).presets; else if (lines.db) far = (await lines.db.collection('presets').get()).docs.map(s => ({ id: s.id, name: s.data().name, config: s.data().config, at: 'page' }));
+  const seen = new Set(far.map(p => p.id)); return [...far, ...local.all().filter(p => !seen.has(p.id)).map(p => ({ ...p, at: 'browser' }))].sort((a, b) => a.name.localeCompare(b.name));
+}
+export async function savePreset(name, config) {
+  const p = { id: slug(name), name: name.trim().slice(0, 60), config: JSON.parse(JSON.stringify(config)) };
+  try { if (lines.relay) { const r = await fetch('api/presets/' + p.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }); if (!r.ok) throw 0; return 'Saved ' + presetHome(); } if (lines.db) { await lines.db.doc('presets/' + p.id).set({ name: p.name, config: p.config }); return 'Saved with this page'; } } catch { /* fall back to the browser */ }
+  if (!local.put([...local.all().filter(q => q.id !== p.id), p])) throw new Error('This browser blocked saving. Use Copy or Download instead.'); return 'Saved in this browser';
+}
+export async function deletePreset(p) { if (p.at === 'browser') return local.put(local.all().filter(q => q.id !== p.id)); if (lines.relay) { const r = await fetch('api/presets/' + p.id, { method: 'DELETE' }); if (!r.ok) throw new Error('The relay could not delete it.'); } else await lines.db.doc('presets/' + p.id).delete(); }
+export async function download(name, text) {
+  if (lines.downloads) return lines.downloads.save({ filename: name, data: new Blob([text], { type: 'application/json' }) });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
