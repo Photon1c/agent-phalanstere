@@ -24,7 +24,7 @@ const safeStore = { get(k) { try { return localStorage.getItem(k); } catch { ret
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
 let ratio = Math.min(devicePixelRatio || 1, 1.75); renderer.setPixelRatio(ratio); renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(36, 1, .3, 900), controls = new OrbitControls(camera, renderer.domElement);
-Object.assign(controls, { enableDamping: true, dampingFactor: .08, maxPolarAngle: Math.PI * .495, minDistance: 2.5, maxDistance: 170, zoomSpeed: .8 });
+Object.assign(controls, { enableDamping: true, dampingFactor: .12, maxPolarAngle: Math.PI * .495, minDistance: 1.2, maxDistance: 200, zoomSpeed: 1.1 });
 const sky = new Sky(scene); let hour = 10;
 
 const house = { group: null, rooms: new Map(), agents: [], hands: null, front: null, plan: null, drops: [] };
@@ -80,8 +80,8 @@ async function build(next, opts = {}) {
 let fly = null, offX = 0, offY = 0; const V = (x, y, z) => new THREE.Vector3(x, y, z);
 function go(pos, tgt, snap, dur = 1.15) { if (snap || calm) { camera.position.copy(pos); controls.target.copy(tgt); fly = null; } else fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt, k: 0, dur }; }
 function overview(snap, dur) {
-  const d = (house.plan || plan(cfg)).dims, Lc = d.centralBays * W, FH = d.floors * H, Lw = d.wingBays * W, free = innerWidth - insets().sum, asp = Math.max(.45, free / innerHeight), w = Lc + (d.wingBays ? 2 * D + 5 : 6), h = FH + 13, t = Math.tan(camera.fov * Math.PI / 360), dist = Math.max(w / (2 * t * asp), h / (2 * t)) * .98 * (asp < .8 ? 1.12 : 1) + Lw * .8;
-  const tgt = V(0, FH * .5 + 2, Lw * .2), dir = V(.12, .2, 1).normalize(); go(tgt.clone().addScaledVector(dir, dist), tgt, snap, dur);
+  const d = (house.plan || plan(cfg)).dims, Lc = d.centralBays * W, FH = d.floors * H, Lw = d.wingBays * W, free = innerWidth - insets().sum, asp = Math.max(.45, free / innerHeight), w = Lc + (d.wingBays ? 2 * D + 5 : 6), h = FH + 13, t = Math.tan(camera.fov * Math.PI / 360), dist = Math.max(w / (2 * t * asp), h / (2 * t)) * 0.82 * (asp < .8 ? 1.0 : 1) + Lw * .5;
+  const tgt = V(0, FH * .5 + 1.2, Lw * .15), dir = V(.10, .18, 1).normalize(); go(tgt.clone().addScaledVector(dir, dist), tgt, snap, dur);
 }
 function focusRoom(r, dur) { const f = Math.min(1.9, Math.max(1, 1.15 / Math.max(.45, (innerWidth - insets().sum) / innerHeight))), p = V(.7, 2.35, 5.9 * f + 1.2).applyMatrix4(r.matrix), t = V(0, 1.35, -2.4).applyMatrix4(r.matrix); go(p, t, false, dur); }
 function insets() { const wide = innerWidth > 900, l = wide && !$('panel').hidden ? 348 : 0, r = wide && !$('card').hidden ? 368 : 0; return { l, r, sum: l + r, shift: (r - l) / 2 }; }
