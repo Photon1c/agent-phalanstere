@@ -2,3 +2,4 @@ House todo:
 - DeepSeek admitted per blackboard decision; routine day in progress.
 
 - Qwen admitted per blackboard decision 002; trash-can duo now indoors, watch whisper/voting.
+- Llama admitted per blackboard decision 003; bridge role in progress.

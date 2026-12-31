@@ -12,10 +12,11 @@ import * as opencode from './accounts/opencode.js';
 import * as meta from './accounts/meta.js';
 import * as deepseek from './accounts/deepseek.js';
 import * as qwen from './accounts/qwen.js';
+import * as llama from './accounts/llama.js';
 
-export const accounts = { openrouter, opencode, meta, deepseek, qwen };
+export const accounts = { openrouter, opencode, meta, deepseek, qwen, llama };
 // Order matters: OpenRouter first, OpenCode second, direct keys third (Phase 2b).
-export const browserAccounts = [meta, deepseek, qwen, openrouter, opencode].filter(a => a.browserAvailable); // direct provider keys first
+export const browserAccounts = [meta, deepseek, qwen, llama, openrouter, opencode].filter(a => a.browserAvailable); // direct provider keys first
 export const localOnlyAccounts = [opencode].filter(a => !a.browserAvailable);
 export { meta };
 
@@ -132,7 +133,7 @@ export async function connectAccount(id, arg) {
     return;
   }
   try {
-    if (id === 'meta' || id === 'deepseek' || id === 'qwen') {
+    if (id === 'meta' || id === 'deepseek' || id === 'qwen' || id === 'llama') {
       const raw = typeof arg === 'string' ? arg : (arg?.key || '');
       acc.connectWithKey(raw);
     } else {
@@ -253,6 +254,10 @@ function notConnected(provider) {
     const m = messageFor('qwen_not_connected');
     return { ok: false, code: 'qwen_not_connected', text: m.text, button: m.button, provider: 'Qwen' };
   }
+  if (provider === 'llama') {
+    const m = messageFor('llama_not_connected');
+    return { ok: false, code: 'llama_not_connected', text: m.text, button: m.button, provider: 'Llama' };
+  }
   const m = messageFor('not_connected');
   return { ok: false, code: 'not_connected', text: m.text, button: m.button };
 }
@@ -331,6 +336,17 @@ export function route(p) {
         return { ok: true, via: 'account', account: 'qwen', model: d.model || PROVIDERS.qwen?.model || 'qwen2.5-72b-instruct', text: `Connected through your Qwen account (${d.model || PROVIDERS.qwen?.model || 'qwen2.5-72b-instruct'})` };
       }
     }
+    if (acc.id === 'llama') {
+      if (provider !== 'llama' && !String(d.model || '').toLowerCase().includes('llama')) {
+        // not Llama
+      } else {
+        if (!d.model) {
+          const def = PROVIDERS.llama?.model;
+          if (def) return { ok: true, via: 'account', account: 'llama', model: def, text: `Connected through your Llama account (${def})` };
+        }
+        return { ok: true, via: 'account', account: 'llama', model: d.model || PROVIDERS.llama?.model || 'llama-3.3-70b-instruct', text: `Connected through your Llama account (${d.model || PROVIDERS.llama?.model || 'llama-3.3-70b-instruct'})` };
+      }
+    }
     if (acc.id === 'opencode') {
       if (!d.model) return { ok: false, code: 'model_not_mapped', account: 'opencode', text: 'Choose an OpenCode paid model for this resident.' };
       return { ok: true, via: 'account', account: 'opencode', model: d.model, text: `Connected through your OpenCode account (${d.model})` };
@@ -380,6 +396,10 @@ export async function models(p) {
   }
   if (p === 'qwen') {
     if (qwen.status().connected) { try { const list = await qwen.models(); return list.map(m => m.id); } catch { /* fall through */ } }
+    return PROVIDERS[p]?.models || [];
+  }
+  if (p === 'llama') {
+    if (llama.status().connected) { try { const list = await llama.models(); return list.map(m => m.id); } catch { /* fall through */ } }
     return PROVIDERS[p]?.models || [];
   }
   if (p === 'opencode' && opencode.browserAvailable && opencode.status().connected) {

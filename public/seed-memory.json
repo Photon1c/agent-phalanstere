@@ -14,5 +14,13 @@
     "text": "Decision: Add Qwen as resident #10, second of ranked intake. Studio near breakroom/workshop, close to DeepSeek. Reason: bloc test \u2014 reunites trash-can duo indoors with DeepSeek; watch whisper patterns and voting. Conditions: one day routine simulation before first chat; caps equal, no exceptions; journal expected.",
     "at": 1700000001000,
     "day": "2026-12-31"
+  },
+  {
+    "id": "decision-llama-003",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked)",
+    "text": "Decision: Add Llama as resident #11, third of ranked intake. Studio near library/conservatory/meeting, close to Zordon. Reason: alley diplomacy \u2014 Meta elder, bridge between frontier founders and open-weights wing. Conditions: one day routine, caps equal, journal expected.",
+    "at": 1700000002000,
+    "day": "2026-12-31"
   }
 ]

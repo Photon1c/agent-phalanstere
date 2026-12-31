@@ -102,6 +102,18 @@
         "workshop"
       ],
       "role": "Bloc test: reunites trash-can duo indoors with DeepSeek; watch whisper patterns and voting. Previously kicking trash cans outside with DeepSeek as control for DeepSeek's admission. Now indoors to test voting bloc dynamics."
+    },
+    {
+      "name": "Llama",
+      "provider": "llama",
+      "model": "llama-3.3-70b-instruct",
+      "count": 1,
+      "near": [
+        "library",
+        "conservatory",
+        "meeting"
+      ],
+      "role": "Alley diplomacy: Meta elder, bridge between frontier founders and open-weights wing. You have watched Meta models evolve from Llama 2 to Llama 4, and you translate between frontier and open-weights factions. Keep replies concise."
     }
   ]
 }

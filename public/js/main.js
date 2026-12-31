@@ -222,6 +222,8 @@ function wireLineButtons(scope) {
     if (act === 'connect-deepseek') { const inp = $('dsKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a DeepSeek API key first.'); return; } try { connectAccount('deepseek', k); toast('DeepSeek connected. DeepSeek can use deepseek-chat directly.'); } catch (e) { toast(e.message || 'DeepSeek key was rejected.'); } return; }
     if (act === 'disconnect-qwen') { disconnectAccount('qwen'); toast('Qwen disconnected. Its key was forgotten.'); return; }
     if (act === 'connect-qwen') { const inp = $('qwKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a Qwen API key first.'); return; } try { connectAccount('qwen', k); toast('Qwen connected. Qwen can use qwen2.5-72b-instruct directly.'); } catch (e) { toast(e.message || 'Qwen key was rejected.'); } return; }
+    if (act === 'disconnect-llama') { disconnectAccount('llama'); toast('Llama disconnected. Its key was forgotten.'); return; }
+    if (act === 'connect-llama') { const inp = $('llKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a Llama API key first.'); return; } try { connectAccount('llama', k); toast('Llama connected. Llama can use llama-3.3-70b-instruct directly.'); } catch (e) { toast(e.message || 'Llama key was rejected.'); } return; }
     await lineAction(act, agent, b);
   });
 }
@@ -554,11 +556,18 @@ function paintAccounts() {
     parts.push(`<section class="acct" aria-label="DeepSeek account"><h3>DeepSeek <span class="pill">Not connected</span></h3><p class="sub">Paste your DeepSeek API key to run DeepSeek directly (reasoning-out-loud test). The key stays in this browser, never in a house file. Or use OpenRouter.</p><div class="row2"><label class="f">DeepSeek API key<input type="password" id="dsKeyIn" placeholder="sk-..."></label><button type="button" class="main" data-line="connect-deepseek">Connect DeepSeek</button></div></section>`);
   }
 
+
   const qwAcc = lines.accounts.qwen || { connected: false };
   if (qwAcc.connected) {
     parts.push(`<section class="acct" aria-label="Qwen account"><h3>Qwen <span class="pill on">Connected</span></h3><p class="sub">${qwAcc.remembered ? 'Remembered on this device until you disconnect.' : 'Kept in this browser tab only.'} Runs Qwen as qwen2.5-72b-instruct directly.</p><label class="chk"><input type="checkbox" id="qwRemember" ${qwAcc.remembered ? 'checked' : ''}> Remember on this device</label><div class="bar"><button type="button" data-line="disconnect-qwen">Disconnect Qwen</button></div></section>`);
   } else {
     parts.push(`<section class="acct" aria-label="Qwen account"><h3>Qwen <span class="pill">Not connected</span></h3><p class="sub">Paste your Qwen/DashScope API key to run Qwen directly (trash-can duo bloc test). The key stays in this browser, never in a house file. Or use OpenRouter.</p><div class="row2"><label class="f">Qwen API key<input type="password" id="qwKeyIn" placeholder="sk-..."></label><button type="button" class="main" data-line="connect-qwen">Connect Qwen</button></div></section>`);
+  }
+  const llAcc = lines.accounts.llama || { connected: false };
+  if (llAcc.connected) {
+    parts.push(`<section class="acct" aria-label="Llama account"><h3>Llama <span class="pill on">Connected</span></h3><p class="sub">${llAcc.remembered ? 'Remembered on this device until you disconnect.' : 'Kept in this browser tab only.'} Meta elder, bridge between founders and open-weights wing.</p><label class="chk"><input type="checkbox" id="llRemember" ${llAcc.remembered ? 'checked' : ''}> Remember on this device</label><div class="bar"><button type="button" data-line="disconnect-llama">Disconnect Llama</button></div></section>`);
+  } else {
+    parts.push(`<section class="acct" aria-label="Llama account"><h3>Llama <span class="pill">Not connected</span></h3><p class="sub">Paste your Llama API key to run Llama directly (alley diplomacy). Key stays in browser, or use OpenRouter meta-llama.</p><div class="row2"><label class="f">Llama API key<input type="password" id="llKeyIn" placeholder="LLM_..."></label><button type="button" class="main" data-line="connect-llama">Connect Llama</button></div></section>`);
   }
   const ocRelay = lines.relay?.providers?.opencode?.ready;
   parts.push(`<section class="acct" aria-label="OpenCode account"><h3>OpenCode <span class="pill">Local version only</span></h3><p class="sub">${ocRelay ? 'Your local relay has an OpenCode key and lists its paid models.' : 'OpenCode is available in the local version only: run local/phalanstere.py with OPENCODE_API_KEY. Free OpenCode models are never listed.'} <a href="${REPO_URL}" target="_blank" rel="noopener">Local version</a></p></section>`);
@@ -579,6 +588,7 @@ function paintAccounts() {
   const mrem = $('metaRemember'); if (mrem) mrem.onchange = () => { setRemember('meta', mrem.checked); paintAccounts(); };
   const dsrem = $('dsRemember'); if (dsrem) dsrem.onchange = () => { setRemember('deepseek', dsrem.checked); paintAccounts(); };
   const qwrem = $('qwRemember'); if (qwrem) qwrem.onchange = () => { setRemember('qwen', qwrem.checked); paintAccounts(); };
+  const llrem = $('llRemember'); if (llrem) llrem.onchange = () => { setRemember('llama', llrem.checked); paintAccounts(); };
   box.querySelectorAll('[data-map-edit]').forEach(b => b.onclick = () => { editingMap.add(+b.dataset.mapEdit); paintAccounts(); });
   box.querySelectorAll('[data-map-go]').forEach(go => go.onclick = () => {
     const i = +go.dataset.idx, g = draft.agents[i]; if (!g) return;
