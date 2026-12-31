@@ -5,6 +5,7 @@ export const BUTTONS = {
   connect: { label: 'Connect OpenRouter', action: 'connect', account: 'openrouter' },
   connectMeta: { label: 'Connect Meta', action: 'connect-meta', account: 'meta' },
   connectDeepseek: { label: 'Connect DeepSeek', action: 'connect-deepseek', account: 'deepseek' },
+  connectQwen: { label: 'Connect Qwen', action: 'connect-qwen', account: 'qwen' },
   signin: { label: 'Sign in', action: 'signin' },
   open: { label: 'Open account', action: 'open' },
   reconnect: { label: 'Reconnect', action: 'reconnect' },
@@ -26,6 +27,11 @@ export const MESSAGES = {
     status: 0,
     text: () => 'Residents need a connected account to reply. Connect Meta for Muse/Zordon or OpenRouter for the rest. Exploring the house is free.',
     button: BUTTONS.connect,
+  },
+  qwen_not_connected: {
+    status: 0,
+    text: () => 'This resident needs a Qwen account. Paste your Qwen/DashScope API key under Configure → Accounts.',
+    button: BUTTONS.connectQwen,
   },
   deepseek_not_connected: {
     status: 0,

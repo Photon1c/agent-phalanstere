@@ -11,10 +11,11 @@ import * as openrouter from './accounts/openrouter.js';
 import * as opencode from './accounts/opencode.js';
 import * as meta from './accounts/meta.js';
 import * as deepseek from './accounts/deepseek.js';
+import * as qwen from './accounts/qwen.js';
 
-export const accounts = { openrouter, opencode, meta, deepseek };
+export const accounts = { openrouter, opencode, meta, deepseek, qwen };
 // Order matters: OpenRouter first, OpenCode second, direct keys third (Phase 2b).
-export const browserAccounts = [meta, deepseek, openrouter, opencode].filter(a => a.browserAvailable); // direct provider keys first, so Meta/DeepSeek residents use their own keys when pasted, not OpenRouter fallback
+export const browserAccounts = [meta, deepseek, qwen, openrouter, opencode].filter(a => a.browserAvailable); // direct provider keys first
 export const localOnlyAccounts = [opencode].filter(a => !a.browserAvailable);
 export { meta };
 
@@ -131,7 +132,7 @@ export async function connectAccount(id, arg) {
     return;
   }
   try {
-    if (id === 'meta' || id === 'deepseek') {
+    if (id === 'meta' || id === 'deepseek' || id === 'qwen') {
       const raw = typeof arg === 'string' ? arg : (arg?.key || '');
       acc.connectWithKey(raw);
     } else {
@@ -248,6 +249,10 @@ function notConnected(provider) {
     const m = messageFor('deepseek_not_connected');
     return { ok: false, code: 'deepseek_not_connected', text: m.text, button: m.button, provider: 'DeepSeek' };
   }
+  if (provider === 'qwen') {
+    const m = messageFor('qwen_not_connected');
+    return { ok: false, code: 'qwen_not_connected', text: m.text, button: m.button, provider: 'Qwen' };
+  }
   const m = messageFor('not_connected');
   return { ok: false, code: 'not_connected', text: m.text, button: m.button };
 }
@@ -315,6 +320,17 @@ export function route(p) {
         return { ok: true, via: 'account', account: 'deepseek', model: d.model || PROVIDERS.deepseek?.model || 'deepseek-chat', text: `Connected through your DeepSeek account (${d.model || PROVIDERS.deepseek?.model || 'deepseek-chat'})` };
       }
     }
+    if (acc.id === 'qwen') {
+      if (provider !== 'qwen' && !String(d.model || '').toLowerCase().includes('qwen')) {
+        // not Qwen
+      } else {
+        if (!d.model) {
+          const def = PROVIDERS.qwen?.model;
+          if (def) return { ok: true, via: 'account', account: 'qwen', model: def, text: `Connected through your Qwen account (${def})` };
+        }
+        return { ok: true, via: 'account', account: 'qwen', model: d.model || PROVIDERS.qwen?.model || 'qwen2.5-72b-instruct', text: `Connected through your Qwen account (${d.model || PROVIDERS.qwen?.model || 'qwen2.5-72b-instruct'})` };
+      }
+    }
     if (acc.id === 'opencode') {
       if (!d.model) return { ok: false, code: 'model_not_mapped', account: 'opencode', text: 'Choose an OpenCode paid model for this resident.' };
       return { ok: true, via: 'account', account: 'opencode', model: d.model, text: `Connected through your OpenCode account (${d.model})` };
@@ -360,6 +376,10 @@ export async function models(p) {
   }
   if (p === 'deepseek') {
     if (deepseek.status().connected) { try { const list = await deepseek.models(); return list.map(m => m.id); } catch { /* fall through */ } }
+    return PROVIDERS[p]?.models || [];
+  }
+  if (p === 'qwen') {
+    if (qwen.status().connected) { try { const list = await qwen.models(); return list.map(m => m.id); } catch { /* fall through */ } }
     return PROVIDERS[p]?.models || [];
   }
   if (p === 'opencode' && opencode.browserAvailable && opencode.status().connected) {
