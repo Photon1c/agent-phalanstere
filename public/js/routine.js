@@ -70,6 +70,8 @@ function roleAffinity(role = '', name = '') {
   if (/argue|debate/.test(r)) { a.meeting += 0.5; a.breakroom += 0.2; }
   if (/music|sound/.test(r)) { a.music += 0.7; }
   if (/private|note|local/.test(r)) { a.studio += 0.4; a.library += 0.2; }
+  if (/deepseek|reasoning-out-loud|trash can/.test(r) || n === 'deepseek') { a.workshop += 0.7; a.library += 0.2; }
+  if (/qwen/.test(r) || n === 'qwen') { a.workshop += 0.5; a.breakroom += 0.3; }
   // Zordon: library/meeting high, conservatory medium, workshop medium-low, kitchen low-medium, music low.
   if (n === 'zordon' || /floating head|energy tube|phalanst/.test(r)) {
     a.library += 0.9; a.meeting += 0.8; a.conservatory += 0.35; a.workshop += 0.05; a.kitchen += 0.15; a.music += 0.05; a.studio += 0.1;

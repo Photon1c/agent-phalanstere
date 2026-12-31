@@ -700,6 +700,22 @@ function syncRoutine() {
   // Zordon reflection #1 & #4: load shared memory and doc that persist across reloads
   houseMemory = loadMemory(cfg.seed || 'house');
   sharedDoc = loadDoc(cfg.seed || 'house');
+  // Seed blackboard with decision 001 if empty (governance: decision before resident)
+  if (!houseMemory.length) {
+    fetch('./seed-memory.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(seed => {
+      if (Array.isArray(seed) && seed.length && !loadMemory(cfg.seed || 'house').length) {
+        for (const e of seed) addMemory(cfg.seed || 'house', e);
+        houseMemory = loadMemory(cfg.seed || 'house');
+        paintMemory();
+      }
+    }).catch(()=>{});
+    fetch('./seed-doc.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : null).then(txt => {
+      if (txt && !loadDoc(cfg.seed || 'house')) {
+        sharedDoc = saveDoc(cfg.seed || 'house', txt);
+        paintMemory();
+      }
+    }).catch(()=>{});
+  }
   paintMemory();
   routine.configure(rcfg);
   routine.reset(house);

@@ -1,0 +1,10 @@
+[
+  {
+    "id": "decision-deepseek-001",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked)",
+    "text": "Decision: Add DeepSeek as resident #9, first of the ranked intake. Studio near the workshop. Reason: contrast test for agent-to-agent conversation \u2014 reasoning-out-loud style against turn-taking, blackboard discipline, and whisper use; inexpensive to run while budget caps are tuned. DeepSeek has been kicking trash cans outside with Qwen; Qwen remains in the alley as control and is intake #2. Conditions: one day of routine simulation before first visitor chat so the new resident does not arrive feeling lost; existing budget/rate caps, quiet hours, and mute apply equally, no exceptions; journal entry expected by end of first house day. Proposed by visitor, acked by Zordon (chair). Dissent: none recorded. Mistral remains held pending cheese disposition spec \u2014 this decision does not lift that hold.",
+    "at": 1700000000000,
+    "day": "2026-12-31"
+  }
+]

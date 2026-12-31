@@ -167,7 +167,7 @@ export function setRemember(id, on) {
 
 /* ---------- routing ---------- */
 
-const OR_PREFIX = { anthropic: 'anthropic', openai: 'openai', xai: 'x-ai', google: 'google', nvidia: 'nvidia', meta: 'meta' };
+const OR_PREFIX = { anthropic: 'anthropic', openai: 'openai', xai: 'x-ai', google: 'google', nvidia: 'nvidia', meta: 'meta', deepseek: 'deepseek', qwen: 'qwen', llama: 'meta-llama', perplexity: 'perplexity', cohere: 'cohere', kimi: 'moonshot', glm: 'zhipu', amazon: 'amazon', minimax: 'minimax', copilot: 'github', mistral: 'mistralai' };
 const mapKey = d => `${d.provider}|${d.model || ''}`;
 
 function tokensOf(text) {
