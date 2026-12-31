@@ -347,14 +347,14 @@ function paintSpend() {
 const meetingRoom = () => [...house.rooms.values()].filter(r => r.slot.type === 'meeting').sort((a, b) => a.slot.floor - b.slot.floor || a.slot.reach - b.slot.reach)[0] || null;
 function defaultMeetingPick(open) {
   const pick = [], seen = new Set();
-  for (const a of open) { const k = `${a.data.provider}|${a.data.model}`; if (!seen.has(k)) { seen.add(k); pick.push(a); } if (pick.length === 3) break; }
-  for (const a of open) if (pick.length < 3 && !pick.includes(a)) pick.push(a);
-  return pick;
+  for (const a of open) { const k = `${a.data.provider}|${a.data.model}`; if (!seen.has(k)) { seen.add(k); pick.push(a); } if (pick.length === 4) break; }
+  for (const a of open) if (pick.length < 4 && !pick.includes(a)) pick.push(a);
+  return pick.slice(0, 3); // default 3, but user can add 4th
 }
 function meetingEstimate(agents, q) {
   const parts = [];
   for (const a of agents) { parts.push(estimateCall(a, `Meeting question: ${q}`, 300)); parts.push(estimateCall(a, `Meeting question: ${q} ` + 'x'.repeat(1400), 250)); }
-  parts.push(estimateCall(agents[0], `Meeting question: ${q} ` + 'x'.repeat(2600), 300));
+  if (agents.length) parts.push(estimateCall(agents[0], `Meeting question: ${q} ` + 'x'.repeat(2600), 300));
   return groupEstimate(parts);
 }
 function openMeeting() {
@@ -371,15 +371,15 @@ function paintMeet() {
     const ids = new Set(open.map(a => a.data.id)); meetSel = new Set([...meetSel].filter(id => ids.has(id)));
   } else meetSel = new Set(meeting.participants.map(a => a.data.id));
   who.innerHTML = open.length ? open.map(a => {
-    const on = meetSel.has(a.data.id), full = !on && meetSel.size >= 3, dis = full || meeting.running;
+    const on = meetSel.has(a.data.id), full = !on && meetSel.size >= 4, dis = full || meeting.running;
     return `<label><input type="checkbox" value="${esc(a.data.id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><span>${dot(a.data.provider)}<b>${esc(a.data.name)}</b> <small>${esc(a.data.model)}${a.busy && !meeting.running ? ' · busy' : ''}</small></span></label>`;
   }).join('') : '<p class="sub">No resident has an open line yet. Connect Meta (for Muse/Zordon) or OpenRouter (for the rest), or start the local relay.</p>';
   if (!meeting.running) who.querySelectorAll('input').forEach(cb => cb.onchange = () => { if (cb.checked) meetSel.add(cb.value); else meetSel.delete(cb.value); paintMeet(); });
   const chosen = open.filter(a => meetSel.has(a.data.id)), q = $('meetText').value.trim();
-  const est = chosen.length === 3 ? meetingEstimate(chosen, q || 'question') : null;
+  const est = (chosen.length >= 3 && chosen.length <= 4) ? meetingEstimate(chosen, q || 'question') : null;
   const bits = [];
   if (!room) bits.push('This house has no meeting room. Add one under Shared rooms and build the house first.');
-  else if (chosen.length !== 3) bits.push(open.length < 3 ? 'Three residents with an open line are needed for a meeting.' : `Choose three residents (${chosen.length} chosen).`);
+  else if (chosen.length < 3 || chosen.length > 4) bits.push(open.length < 3 ? 'Three residents with an open line are needed for a meeting.' : (chosen.length > 4 ? `Choose up to four residents (${chosen.length} chosen).` : `Choose three or four residents (${chosen.length} chosen).`));
   const chairWrap = $('meetChairWrap'), chairSel = $('meetChair');
   if (chairWrap && chairSel) {
     // Default to Zordon when included, unless the visitor chooses another chair (upgrade-2).
@@ -391,9 +391,9 @@ function paintMeet() {
     chairSel.innerHTML = chosen.map(a => `<option value="${esc(a.data.id)}" ${chair === a ? 'selected' : ''}>${esc(a.data.name)}${a === z ? ' (default chair)' : ''}</option>`).join('');
     if (!meeting.running) chairSel.onchange = () => { meeting.chairId = chairSel.value; };
   }
-  if (est) bits.push(estimateText(est, 'Estimated cost for 7 calls'));
+  if (est) bits.push(estimateText(est, `Estimated cost for ${chosen.length * 2 + 1} calls`));
   $('meetEst').textContent = bits.join(' ');
-  const ready = !!room && !!q && chosen.length === 3 && !meeting.running;
+  const ready = !!room && !!q && chosen.length >= 3 && chosen.length <= 4 && !meeting.running;
   $('meetGo').disabled = !ready;
   $('meetGo').textContent = ready && est?.known ? `Start meeting · about ${formatUSD(est.micros)}` : 'Start meeting';
   $('meetStop').hidden = !meeting.running; $('meetStop').disabled = false;
