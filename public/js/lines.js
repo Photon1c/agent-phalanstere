@@ -160,7 +160,7 @@ export function setRemember(id, on) {
 
 /* ---------- routing ---------- */
 
-const OR_PREFIX = { anthropic: 'anthropic', openai: 'openai', xai: 'x-ai', google: 'google', nvidia: 'nvidia' };
+const OR_PREFIX = { anthropic: 'anthropic', openai: 'openai', xai: 'x-ai', google: 'google', nvidia: 'nvidia', meta: 'meta' };
 const mapKey = d => `${d.provider}|${d.model || ''}`;
 
 function tokensOf(text) {
