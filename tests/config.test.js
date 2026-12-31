@@ -126,3 +126,11 @@ test('optional near/home placement preferences are normalized and honoured', () 
   const lib = P2.slots.find(s => s.type === 'library'), mt = P2.slots.find(s => s.type === 'meeting');
   assert.ok(Math.abs(h2.floor - lib.floor) <= 1 && Math.abs(h2.floor - mt.floor) <= 1);
 });
+
+test('Meta provider normalizes and Meta models list includes muse-spark-1.1', () => {
+  const { config } = normalize({ agents: [{ name: 'Zordon', provider: 'meta', model: 'meta/muse-spark-1.1' }] });
+  assert.equal(config.agents[0].provider, 'meta');
+  assert.equal(config.agents[0].model, 'meta/muse-spark-1.1');
+  assert.equal(PROVIDERS.meta.model, 'meta/muse-spark-1.1');
+  assert.ok(PROVIDERS.meta.models.includes('meta/muse-spark-1.1'));
+});

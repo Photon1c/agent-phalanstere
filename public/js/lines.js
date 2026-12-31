@@ -9,11 +9,13 @@ import { PROVIDERS, REPO_URL } from './config.js';
 import { LineError, messageFor } from './messages.js';
 import * as openrouter from './accounts/openrouter.js';
 import * as opencode from './accounts/opencode.js';
+import * as meta from './accounts/meta.js';
 
-export const accounts = { openrouter, opencode };
+export const accounts = { openrouter, opencode, meta };
 // Order matters: OpenRouter first, OpenCode second, direct keys third (Phase 2b).
-export const browserAccounts = [openrouter, opencode].filter(a => a.browserAvailable);
+export const browserAccounts = [openrouter, opencode, meta].filter(a => a.browserAvailable);
 export const localOnlyAccounts = [opencode].filter(a => !a.browserAvailable);
+export { meta };
 
 export const lines = {
   relay: null, sample: null, db: null, downloads: null, models: {},
@@ -128,8 +130,13 @@ export async function connectAccount(id, arg) {
     return;
   }
   try {
-    await acc.connect(arg?.key, arg);
-    await acc.models?.().catch(() => {});
+    if (id === 'meta') {
+      const raw = typeof arg === 'string' ? arg : (arg?.key || '');
+      acc.connectWithKey(raw);
+    } else {
+      await acc.connect(arg?.key, arg);
+      await acc.models?.().catch(() => {});
+    }
     lines.models = {};
   } catch (e) {
     lines.notice = messageFor(e);
@@ -276,6 +283,15 @@ export function route(p) {
       if (m.state === 'error') return { ok: false, code: 'model_list_failed', account: 'openrouter', text: `Could not read the OpenRouter model list: ${m.error}` };
       return { ok: false, code: 'model_not_mapped', account: 'openrouter', text: `OpenRouter is connected. Confirm which live OpenRouter model ${d.name || 'this resident'} should use below.` };
     }
+    if (acc.id === 'meta') {
+      // Direct Meta provider with its own key
+      if (!d.model) {
+        // allow default model from PROVIDERS.meta
+        const def = PROVIDERS.meta?.model;
+        if (def) return { ok: true, via: 'account', account: 'meta', model: def, text: `Connected through your Meta account (${def})` };
+      }
+      return { ok: true, via: 'account', account: 'meta', model: d.model || PROVIDERS.meta?.model || 'meta/muse-spark-1.1', text: `Connected through your Meta account (${d.model || PROVIDERS.meta?.model || 'meta/muse-spark-1.1'})` };
+    }
     if (acc.id === 'opencode') {
       if (!d.model) return { ok: false, code: 'model_not_mapped', account: 'opencode', text: 'Choose an OpenCode paid model for this resident.' };
       return { ok: true, via: 'account', account: 'opencode', model: d.model, text: `Connected through your OpenCode account (${d.model})` };
@@ -314,6 +330,10 @@ export async function models(p) {
         if (ids.length) return ids;
       }
     } catch { /* fall back to the static list */ }
+  }
+  if (p === 'meta') {
+    if (meta.status().connected) { try { const list = await meta.models(); return list.map(m => m.id); } catch { /* fall through */ } }
+    return PROVIDERS[p]?.models || [];
   }
   if (p === 'opencode' && opencode.browserAvailable && opencode.status().connected) {
     try { const list = await opencode.models(); opencodeModelsCache = list; return list.map(m => m.id); } catch { /* fall through */ }
