@@ -65,14 +65,14 @@
     {
       "name": "Muse",
       "provider": "meta",
-      "model": "meta/muse-spark-1.1",
+      "model": "muse-spark-1.1",
       "count": 1,
       "role": "Writes drafts, rewrites, and finds the right tone."
     },
     {
       "name": "Zordon",
       "provider": "meta",
-      "model": "meta/muse-spark-1.1",
+      "model": "muse-spark-1.1",
       "count": 1,
       "temperature": 0.7,
       "home": "L1-1",
