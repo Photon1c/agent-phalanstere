@@ -62,7 +62,7 @@ def providers():
     return {
         "anthropic": {"kind": "anthropic", "base": env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", "key": env("ANTHROPIC_API_KEY")},
         "openai": {"kind": "openai", "base": "https://api.openai.com/v1", "key": env("OPENAI_API_KEY"), "limit": "max_completion_tokens"},
-        "meta": {"kind": "openai", "base": env("META_BASE_URL") or "https://api.meta.com/llm/v1", "key": env("MUSE_API_KEY") or env("META_API_KEY")},
+        "meta": {"kind": "openai", "base": env("META_BASE_URL") or env("LLAMA_BASE_URL") or "https://api.llama.com/compat/v1", "key": env("MUSE_API_KEY") or env("LLAMA_API_KEY") or env("META_API_KEY")},
         "xai": {"kind": "openai", "base": "https://api.x.ai/v1", "key": env("XAI_API_KEY")},
         "google": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "key": env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")},
         "nvidia": {"kind": "openai", "base": env("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1", "key": env("NVIDIA_API_KEY")},

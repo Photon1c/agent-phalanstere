@@ -21,7 +21,7 @@ function makeEnv(overrides = {}) {
     fetch: (...args) => globalThis.fetch(...args),
     session: defaultSession(),
     local: defaultLocal(),
-    apiBase: 'https://api.meta.com/llm/v1',
+    apiBase: 'https://api.llama.com/compat/v1',
     now: () => Date.now(),
     ...overrides,
   };
@@ -78,7 +78,7 @@ export function status() {
 async function safeJson(res) { try { return await res.json(); } catch { return null; } }
 
 function mapError(status, payload) {
-  if (status === 401) { clearKey(); lastError = 'Meta no longer accepts this key. Paste it again.'; return new LineError('key_rejected', { account: 'Meta' }); }
+  if (status === 401) { clearKey(); const detail = payload?.error?.message || payload?.detail || ''; lastError = 'Meta rejected the key (' + (detail || '401') + '). Get a fresh key at llama.com and check LLAMA_API_KEY / MUSE_API_KEY. As fallback, connect OpenRouter → meta/muse-spark-1.1 works.'; return new LineError('key_rejected', { account: 'Meta' }); }
   if (status === 402) return new LineError('no_credit', { account: 'Meta' });
   if (status === 413) return new LineError('too_long');
   if (status === 429) return new LineError('slow_down', { seconds: 10 });
