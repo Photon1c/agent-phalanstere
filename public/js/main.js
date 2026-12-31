@@ -84,6 +84,17 @@ function overview(snap, dur) {
   const tgt = V(0, FH * .5 + 1.2, Lw * .15), dir = V(.10, .18, 1).normalize(); go(tgt.clone().addScaledVector(dir, dist), tgt, snap, dur);
 }
 function focusRoom(r, dur) { const f = Math.min(1.9, Math.max(1, 1.15 / Math.max(.45, (innerWidth - insets().sum) / innerHeight))), p = V(.7, 2.35, 5.9 * f + 1.2).applyMatrix4(r.matrix), t = V(0, 1.35, -2.4).applyMatrix4(r.matrix); go(p, t, false, dur); }
+function focusAgent(a, dur) {
+  if (!a) return;
+  // Keep Zordon and others in place for a bit so chat doesn't lose them
+  a.dwell = Math.max(a.dwell || 0, 30);
+  const pos = a.root.position;
+  const off = V(1.2, 1.8, 2.8);
+  // Slight offset so we see the agent, not inside them
+  const p = V(pos.x + off.x, pos.y + off.y + (a.variant === 'zordon' ? 0.5 : 0), pos.z + off.z);
+  const tgt = V(pos.x, pos.y + 0.8, pos.z);
+  go(p, tgt, false, dur);
+}
 function insets() { const wide = innerWidth > 900, l = wide && !$('panel').hidden ? 348 : 0, r = wide && !$('card').hidden ? 368 : 0; return { l, r, sum: l + r, shift: (r - l) / 2 }; }
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
@@ -101,7 +112,7 @@ cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch' || e.but
 cv.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; });
 
 /* ---------- selection card ---------- */
-function select(s, quiet) { if (s) routine?.markVisitorInteracted?.(); sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) focusRoom(s.room || s.agent.room); } }
+function select(s, quiet) { if (s) routine?.markVisitorInteracted?.(); sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) { if (s.agent) focusAgent(s.agent); else if (s.room) focusRoom(s.room); } } }
 const roomList = () => [...house.rooms.values()].filter(r => r.slot.type !== 'stairs' || r.slot.floor === 0);
 function step(n) { const L = roomList(), cur = sel?.room || sel?.agent?.room, i = L.indexOf(cur); if (L.length) select({ room: L[(i + n + L.length) % L.length] }); }
 function dot(p) { return `<i class="dot" style="background:${hex(PROVIDERS[p].color)}"></i>`; }
@@ -259,7 +270,7 @@ async function talk(a, text, opts = {}) {
     return { error: 'Queued', queued: true };
   }
   if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
-  a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.toDesk(); a.tag.classList.add('busy');
+  a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.dwell = 30; a.tag.classList.add('busy'); // don't toDesk immediately, keep agent in place so chat doesn't lose track (especially Zordon hovering)
   paintLog(a); updateTalk(a); let out;
   try { out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; if (!isPrivate && out.text) addToBoard(a.data.name, `${a.data.name}: ${text} → ${out.text.slice(0,280)}`, 'note'); }
   catch (e) {
@@ -271,7 +282,7 @@ async function talk(a, text, opts = {}) {
       a.messages.push({ role: 'note', content: info.text, action: info.button || null }); out = { error: info.text, code: info.code };
     }
   }
-  a.busy--; a.partial = ''; a.abort = null; a.dwell = 25; a.tag.classList.remove('busy');
+  a.busy--; a.partial = ''; a.abort = null; a.dwell = Math.max(a.dwell || 0, 25); a.tag.classList.remove('busy');
   if (!isPrivate) releaseSpeak(a);
   if (sel?.agent === a && $('say') && !$('say').value) paintCard(); else { paintLog(a); updateTalk(a); }
   return out;
