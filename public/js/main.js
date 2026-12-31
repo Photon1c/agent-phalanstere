@@ -217,7 +217,9 @@ function wireLineButtons(scope) {
     }
     if (act === 'disconnect') { disconnectAccount('openrouter'); toast('OpenRouter disconnected. Its key was forgotten.'); return; }
     if (act === 'disconnect-meta') { disconnectAccount('meta'); toast('Meta disconnected. Its key was forgotten.'); return; }
-    if (act === 'connect-meta') { const inp = $('metaKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a Meta API key first.'); return; } try { connectAccount('meta', k); toast('Meta connected. Muse and Zordon can use meta/muse-spark-1.1 directly.'); } catch (e) { toast(e.message || 'Meta key was rejected.'); } return; }
+    if (act === 'connect-meta') { const inp = $('metaKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a Meta API key first.'); return; } try { connectAccount('meta', k); toast('Meta connected. Muse and Zordon can use muse-spark-1.1 directly.'); } catch (e) { toast(e.message || 'Meta key was rejected.'); } return; }
+    if (act === 'disconnect-deepseek') { disconnectAccount('deepseek'); toast('DeepSeek disconnected. Its key was forgotten.'); return; }
+    if (act === 'connect-deepseek') { const inp = $('dsKeyIn'); const k = inp?.value?.trim() || ''; if (!k) { toast('Paste a DeepSeek API key first.'); return; } try { connectAccount('deepseek', k); toast('DeepSeek connected. DeepSeek can use deepseek-chat directly.'); } catch (e) { toast(e.message || 'DeepSeek key was rejected.'); } return; }
     await lineAction(act, agent, b);
   });
 }
@@ -542,6 +544,13 @@ function paintAccounts() {
   } else {
     parts.push(`<section class="acct" aria-label="Meta account"><h3>Meta <span class="pill">Not connected</span></h3><p class="sub">Paste your Meta API key (Muse) to run Muse & Zordon directly on Meta instead of via OpenRouter. The key stays in this browser, never in a house file.</p><div class="row2"><label class="f">Meta API key<input type="password" id="metaKeyIn" placeholder="LLM_..."></label><button type="button" class="main" data-line="connect-meta">Connect Meta</button></div></section>`);
   }
+
+  const dsAcc = lines.accounts.deepseek || { connected: false };
+  if (dsAcc.connected) {
+    parts.push(`<section class="acct" aria-label="DeepSeek account"><h3>DeepSeek <span class="pill on">Connected</span></h3><p class="sub">${dsAcc.remembered ? 'Remembered on this device until you disconnect.' : 'Kept in this browser tab only.'} Runs DeepSeek as deepseek-chat / deepseek-reasoner directly.</p><label class="chk"><input type="checkbox" id="dsRemember" ${dsAcc.remembered ? 'checked' : ''}> Remember on this device</label><div class="bar"><button type="button" data-line="disconnect-deepseek">Disconnect DeepSeek</button></div></section>`);
+  } else {
+    parts.push(`<section class="acct" aria-label="DeepSeek account"><h3>DeepSeek <span class="pill">Not connected</span></h3><p class="sub">Paste your DeepSeek API key to run DeepSeek directly (reasoning-out-loud test). The key stays in this browser, never in a house file. Or use OpenRouter.</p><div class="row2"><label class="f">DeepSeek API key<input type="password" id="dsKeyIn" placeholder="sk-..."></label><button type="button" class="main" data-line="connect-deepseek">Connect DeepSeek</button></div></section>`);
+  }
   const ocRelay = lines.relay?.providers?.opencode?.ready;
   parts.push(`<section class="acct" aria-label="OpenCode account"><h3>OpenCode <span class="pill">Local version only</span></h3><p class="sub">${ocRelay ? 'Your local relay has an OpenCode key and lists its paid models.' : 'OpenCode is available in the local version only: run local/phalanstere.py with OPENCODE_API_KEY. Free OpenCode models are never listed.'} <a href="${REPO_URL}" target="_blank" rel="noopener">Local version</a></p></section>`);
   if (or.connected && draft?.agents?.length) {
@@ -559,6 +568,7 @@ function paintAccounts() {
   wireLineButtons(box);
   const rem = $('orRemember'); if (rem) rem.onchange = () => { setRemember('openrouter', rem.checked); paintAccounts(); };
   const mrem = $('metaRemember'); if (mrem) mrem.onchange = () => { setRemember('meta', mrem.checked); paintAccounts(); };
+  const dsrem = $('dsRemember'); if (dsrem) dsrem.onchange = () => { setRemember('deepseek', dsrem.checked); paintAccounts(); };
   box.querySelectorAll('[data-map-edit]').forEach(b => b.onclick = () => { editingMap.add(+b.dataset.mapEdit); paintAccounts(); });
   box.querySelectorAll('[data-map-go]').forEach(go => go.onclick = () => {
     const i = +go.dataset.idx, g = draft.agents[i]; if (!g) return;

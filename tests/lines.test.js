@@ -80,7 +80,7 @@ test('route() prefers the local relay when it is running, and the OpenCode brows
   L.resetStateForTests();
   assert.equal(or.browserAvailable, true);
   assert.equal(oc.browserAvailable, false);
-  assert.deepEqual(L.browserAccounts.map(a => a.id), ['openrouter', 'meta']);
+  assert.deepEqual(L.browserAccounts.map(a => a.id), ['openrouter', 'meta', 'deepseek']);
   assert.deepEqual(L.localOnlyAccounts.map(a => a.id), ['opencode']);
   L.lines.relay = { app: 'phalanstere', providers: { openrouter: { ready: true }, opencode: { ready: true }, anthropic: { ready: false } } };
   assert.deepEqual(L.route('openrouter'), { ok: true, via: 'relay', provider: 'openrouter', text: 'Connected through your relay' });
