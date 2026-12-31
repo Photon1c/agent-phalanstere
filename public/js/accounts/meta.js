@@ -1,9 +1,12 @@
 // Meta account: paste a Meta API key (Muse). Kept in sessionStorage by default,
-// sent only to Meta's API, never stored in house JSON or share links.
+// sent only to api.meta.ai, never stored in house JSON or share links.
+// Uses the Responses API: POST https://api.meta.ai/v1/responses
+// See docs/muse-example-api.py for the canonical curl.
+
 import { LineError } from '../messages.js';
 import {
   defaultSession, defaultLocal, storeGet, storeSet, storeRemove,
-  normalizeUsage, retrySeconds, readCompletion,
+  normalizeUsage,
 } from './common.js';
 import { PROVIDERS } from '../config.js';
 
@@ -21,7 +24,7 @@ function makeEnv(overrides = {}) {
     fetch: (...args) => globalThis.fetch(...args),
     session: defaultSession(),
     local: defaultLocal(),
-    apiBase: 'https://api.llama.com/compat/v1',
+    apiBase: 'https://api.meta.ai/v1',
     now: () => Date.now(),
     ...overrides,
   };
@@ -78,12 +81,12 @@ export function status() {
 async function safeJson(res) { try { return await res.json(); } catch { return null; } }
 
 function mapError(status, payload) {
-  if (status === 401) { clearKey(); const detail = payload?.error?.message || payload?.detail || ''; lastError = 'Meta rejected the key (' + (detail || '401') + '). Get a fresh key at llama.com and check LLAMA_API_KEY / MUSE_API_KEY. As fallback, connect OpenRouter → meta/muse-spark-1.1 works.'; return new LineError('key_rejected', { account: 'Meta' }); }
+  const msg = payload?.error?.message || payload?.detail || payload?.error || '';
+  if (status === 401) { clearKey(); lastError = 'Meta rejected the key (' + (msg || '401') + '). Paste MODEL_API_KEY / MUSE_API_KEY from api.meta.ai. As fallback, OpenRouter → meta/muse-spark-1.1 works.'; return new LineError('key_rejected', { account: 'Meta' }); }
   if (status === 402) return new LineError('no_credit', { account: 'Meta' });
   if (status === 413) return new LineError('too_long');
   if (status === 429) return new LineError('slow_down', { seconds: 10 });
-  const msg = payload?.error?.message || '';
-  if (/model_not_found|does not exist/i.test(msg)) return new LineError('model_not_mapped', { account: 'Meta', text: msg });
+  if (/model_not_found|does not exist/i.test(String(msg))) return new LineError('model_not_mapped', { account: 'Meta', text: String(msg) });
   return new LineError('provider_down', { provider: 'Meta' });
 }
 
@@ -101,36 +104,74 @@ export function disconnect() {
 }
 
 export async function models() {
-  // Static list from config; live /models would also work if the endpoint supports it.
   const base = PROVIDERS.meta?.models || [];
   return base.map(id => ({ id, name: id, context: null, promptPerM: null, completionPerM: null, free: false }));
 }
 
-export async function send({ model, system, messages, signal, onText, temperature, maxTokens }) {
+// Read Meta Responses API non-streaming response into { text, usage }
+function parseResponsesPayload(payload) {
+  let text = '';
+  for (const item of payload?.output || []) {
+    if (item?.type === 'message' && item?.role === 'assistant') {
+      for (const c of item?.content || []) {
+        if (c?.type === 'output_text' && typeof c?.text === 'string') text += c.text;
+      }
+    }
+  }
+  // Some responses put reasoning then message; fallback: collect any output_text anywhere
+  if (!text) {
+    for (const item of payload?.output || []) {
+      for (const c of item?.content || []) if (c?.text) text += c.text;
+    }
+  }
+  const usage = payload?.usage || {};
+  return {
+    text,
+    inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : null,
+    outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : null,
+    costUsd: null,
+  };
+}
+
+export async function send({ model, system, messages, signal, onText, temperature }) {
   const key = getKey();
   if (!key) throw new LineError('not_connected');
-  const useModel = model || PROVIDERS.meta?.model || 'meta/muse-spark-1.1';
-  const list = [];
-  if (system) list.push({ role: 'system', content: String(system) });
-  for (const m of messages || []) if (m && (m.role === 'user' || m.role === 'assistant')) list.push({ role: m.role, content: String(m.content ?? '') });
+  const useModel = model || PROVIDERS.meta?.model || 'muse-spark-1.1';
+
+  // Build Responses API input: [{role, content:[{type:input_text|output_text, text}]}]
+  // System goes into instructions field (per your example).
+  const input = [];
+  for (const m of messages || []) {
+    if (!m || !m.content) continue;
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    const ct = m.content != null ? String(m.content) : '';
+    if (!ct) continue;
+    // Use the content types from docs/muse-example-api.py:
+    // user -> input_text, assistant -> output_text
+    if (role === 'assistant') {
+      input.push({ role, content: [{ type: 'output_text', text: ct }] });
+    } else {
+      input.push({ role, content: [{ type: 'input_text', text: ct }] });
+    }
+  }
 
   const body = {
     model: useModel,
-    messages: list,
-    stream: true,
-    stream_options: { include_usage: true },
-    max_tokens: Number.isFinite(maxTokens) ? maxTokens : 1024,
+    input,
+    stream: false,
+    // instructions holds the system prompt (Zordon's role)
+    ...(system ? { instructions: String(system) } : {}),
+    ...(Number.isFinite(temperature) ? { temperature } : {}),
   };
-  if (Number.isFinite(temperature)) body.temperature = temperature;
 
-  let res;
+  let res, payload;
   try {
-    res = await env.fetch(String(env.apiBase).replace(/\/+$/, '') + '/chat/completions', {
+    res = await env.fetch(String(env.apiBase).replace(/\/+$/, '') + '/responses', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${key}`,
         'Content-Type': 'application/json',
-        Accept: 'text/event-stream, application/json',
+        Accept: 'application/json',
       },
       body: JSON.stringify(body),
       signal,
@@ -141,17 +182,25 @@ export async function send({ model, system, messages, signal, onText, temperatur
   }
 
   if (!res.ok) {
-    const payload = await safeJson(res);
+    payload = await safeJson(res);
     throw mapError(res.status, payload);
   }
 
-  try {
-    return await readCompletion(res, {
-      onText,
-      mapError: ({ status, payload }) => mapError(status, payload),
-    });
-  } catch (e) {
-    if (e instanceof LineError || e?.name === 'AbortError') throw e;
+  payload = await safeJson(res);
+  if (!payload) throw new LineError('provider_down', { provider: 'Meta' });
+
+  // The Responses API is not streaming for this path, so onText gets the final text once
+  if (payload.error) throw mapError(payload.error.code || 502, payload);
+
+  const out = parseResponsesPayload(payload);
+  if (!out.text && payload.status !== 'completed') {
     throw new LineError('provider_down', { provider: 'Meta' });
   }
+  onText?.(out.text);
+  return {
+    text: out.text,
+    inputTokens: out.inputTokens,
+    outputTokens: out.outputTokens,
+    costUsd: null,
+  };
 }

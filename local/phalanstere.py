@@ -62,7 +62,7 @@ def providers():
     return {
         "anthropic": {"kind": "anthropic", "base": env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", "key": env("ANTHROPIC_API_KEY")},
         "openai": {"kind": "openai", "base": "https://api.openai.com/v1", "key": env("OPENAI_API_KEY"), "limit": "max_completion_tokens"},
-        "meta": {"kind": "openai", "base": env("META_BASE_URL") or env("LLAMA_BASE_URL") or "https://api.llama.com/compat/v1", "key": env("MUSE_API_KEY") or env("LLAMA_API_KEY") or env("META_API_KEY")},
+        "meta": {"kind": "meta", "base": env("META_BASE_URL") or env("MODEL_BASE_URL") or "https://api.meta.ai/v1", "key": env("MUSE_API_KEY") or env("MODEL_API_KEY") or env("META_API_KEY") or env("LLAMA_API_KEY")},
         "xai": {"kind": "openai", "base": "https://api.x.ai/v1", "key": env("XAI_API_KEY")},
         "google": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "key": env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")},
         "nvidia": {"kind": "openai", "base": env("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1", "key": env("NVIDIA_API_KEY")},
@@ -127,6 +127,45 @@ def headers_for(p):
 
 
 def chat(p, model, system, messages, temperature, max_tokens):
+    if p["kind"] == "meta":
+        # Meta Responses API: https://api.meta.ai/v1/responses (see docs/muse-example-api.py)
+        # Input format: [{role, content:[{type:input_text|output_text, text}]}]
+        inp = []
+        for m in messages:
+            role = m.get("role", "user")
+            content = m.get("content", "")
+            if not content:
+                continue
+            if role == "assistant":
+                inp.append({"role": "assistant", "content": [{"type": "output_text", "text": str(content)}]})
+            else:
+                inp.append({"role": role, "content": [{"type": "input_text", "text": str(content)}]})
+        body = {
+            "model": model,
+            "input": inp,
+            "stream": False,
+        }
+        if system:
+            body["instructions"] = system
+        # temperature not part of Responses API spec in example, but pass if provided
+        if temperature is not None:
+            body["temperature"] = temperature
+        out = call(p["base"].rstrip("/") + "/responses", body, headers_for(p))
+        # Parse output: find message with role assistant
+        text = ""
+        for item in out.get("output", []) or []:
+            if item.get("type") == "message" and item.get("role") == "assistant":
+                for c in item.get("content", []) or []:
+                    if c.get("type") == "output_text":
+                        text += c.get("text", "")
+        if not text:
+            # fallback: try to extract any output_text
+            for item in out.get("output", []) or []:
+                for c in item.get("content", []) or []:
+                    if isinstance(c, dict) and "text" in c:
+                        text += c.get("text", "")
+        return text, out.get("model", model)
+
     if p["kind"] == "anthropic":
         body = {"model": model, "max_tokens": max_tokens, "messages": messages}
         if system:
