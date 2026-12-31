@@ -14,7 +14,7 @@ import * as deepseek from './accounts/deepseek.js';
 
 export const accounts = { openrouter, opencode, meta, deepseek };
 // Order matters: OpenRouter first, OpenCode second, direct keys third (Phase 2b).
-export const browserAccounts = [openrouter, opencode, meta, deepseek].filter(a => a.browserAvailable);
+export const browserAccounts = [meta, deepseek, openrouter, opencode].filter(a => a.browserAvailable); // direct provider keys first, so Meta/DeepSeek residents use their own keys when pasted, not OpenRouter fallback
 export const localOnlyAccounts = [opencode].filter(a => !a.browserAvailable);
 export { meta };
 
@@ -293,20 +293,27 @@ export function route(p) {
       return { ok: false, code: 'model_not_mapped', account: 'openrouter', text: `OpenRouter is connected. Confirm which live OpenRouter model ${d.name || 'this resident'} should use below.` };
     }
     if (acc.id === 'meta') {
-      // Direct Meta provider with its own key
-      if (!d.model) {
-        // allow default model from PROVIDERS.meta
-        const def = PROVIDERS.meta?.model;
-        if (def) return { ok: true, via: 'account', account: 'meta', model: def, text: `Connected through your Meta account (${def})` };
+      // Direct Meta provider — only for provider meta (or muse-* models)
+      if (provider !== 'meta' && !String(d.model || '').toLowerCase().includes('muse-')) {
+        // not a Meta resident, skip this account
+      } else {
+        if (!d.model) {
+          const def = PROVIDERS.meta?.model;
+          if (def) return { ok: true, via: 'account', account: 'meta', model: def, text: `Connected through your Meta account (${def})` };
+        }
+        return { ok: true, via: 'account', account: 'meta', model: d.model || PROVIDERS.meta?.model || 'muse-spark-1.1', text: `Connected through your Meta account (${d.model || PROVIDERS.meta?.model || 'muse-spark-1.1'})` };
       }
-      return { ok: true, via: 'account', account: 'meta', model: d.model || PROVIDERS.meta?.model || 'meta/muse-spark-1.1', text: `Connected through your Meta account (${d.model || PROVIDERS.meta?.model || 'meta/muse-spark-1.1'})` };
     }
     if (acc.id === 'deepseek') {
-      if (!d.model) {
-        const def = PROVIDERS.deepseek?.model;
-        if (def) return { ok: true, via: 'account', account: 'deepseek', model: def, text: `Connected through your DeepSeek account (${def})` };
+      if (provider !== 'deepseek' && !String(d.model || '').toLowerCase().includes('deepseek')) {
+        // not DeepSeek
+      } else {
+        if (!d.model) {
+          const def = PROVIDERS.deepseek?.model;
+          if (def) return { ok: true, via: 'account', account: 'deepseek', model: def, text: `Connected through your DeepSeek account (${def})` };
+        }
+        return { ok: true, via: 'account', account: 'deepseek', model: d.model || PROVIDERS.deepseek?.model || 'deepseek-chat', text: `Connected through your DeepSeek account (${d.model || PROVIDERS.deepseek?.model || 'deepseek-chat'})` };
       }
-      return { ok: true, via: 'account', account: 'deepseek', model: d.model || PROVIDERS.deepseek?.model || 'deepseek-chat', text: `Connected through your DeepSeek account (${d.model || PROVIDERS.deepseek?.model || 'deepseek-chat'})` };
     }
     if (acc.id === 'opencode') {
       if (!d.model) return { ok: false, code: 'model_not_mapped', account: 'opencode', text: 'Choose an OpenCode paid model for this resident.' };
