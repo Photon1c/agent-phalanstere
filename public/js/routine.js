@@ -12,7 +12,7 @@ export const DEFAULT_ROUTINE = {
   maxCallsPerHour: 2,       // per-resident LLM call cap per rolling hour
   maxCallsPerDay: 6,        // per-resident LLM call cap per house day
   autoMeeting: false,       // scheduled meeting slot may auto-start a meeting (costly); default off
-  autoVisitor: false,       // residents may address visitor unprompted (rate-limited); default off
+  autoVisitor: true,        // residents may address visitor / knock once per visit (rate-limited, mutable)
   muteInitiated: false,     // visitor mute for resident-initiated messages
 };
 
@@ -259,6 +259,7 @@ export class Routine {
     this._visitorGreeted = false;
     this._visitorInteracted = false;
     this._meetingPrompted = false;
+    this._knocked = false;
   }
 
   start() { this.stop(); this.running = true; this.timer = setInterval(() => this.tick().catch(() => {}), this.cfg.tickMs); }
@@ -367,35 +368,52 @@ export class Routine {
     if (this.budgetRemaining() <= 0) return;
 
     // (a) Resident collision: two sociable, idle residents in same social room -> short exchange (2 calls max).
-    const socialRooms = [...house.rooms.values()].filter(r => ['dining','kitchen','breakroom','library','conservatory','music','meeting','workshop'].includes(r.slot.type));
-    for (const room of socialRooms) {
-      if (this.budgetRemaining() <= 0) return;
-      const here = house.agents.filter(a => a.room === room && !a.busy && a.state !== 'walk');
-      if (here.length < 2) continue;
-      const pair = here.filter(a => this.stateFor(a).sociability > 0.55 && route(a.data).ok).slice(0, 2);
-      if (pair.length < 2) continue;
-      const [a, b] = pair;
-      const sa = this.stateFor(a), sb = this.stateFor(b);
-      const ga = canSpend(sa, this.cfg, now), gb = canSpend(sb, this.cfg, now);
-      if (!ga.ok || !gb.ok) continue;
-      // avoid repeating same pair too often
-      const pairKey = [a.data.id,b.data.id].sort().join('|');
-      const k = `pair:${pairKey}:${Math.floor((this.getHour?.()??0))}`;
-      if (this._seen?.has(k)) continue;
-      this._seen = this._seen || new Set(); this._seen.add(k);
-      await this.runExchange(a, b, room, phase);
-      return; // one event per tick
+    // Resident-initiated events are suppressed by the visitor's mute control.
+    if (!this.cfg.muteInitiated) {
+      const socialRooms = [...house.rooms.values()].filter(r => ['dining','kitchen','breakroom','library','conservatory','music','meeting','workshop'].includes(r.slot.type));
+      for (const room of socialRooms) {
+        if (this.budgetRemaining() <= 0) return;
+        const here = house.agents.filter(a => a.room === room && !a.busy && a.state !== 'walk');
+        if (here.length < 2) continue;
+        const pair = here.filter(a => this.stateFor(a).sociability > 0.55 && route(a.data).ok).slice(0, 2);
+        if (pair.length < 2) continue;
+        const [a, b] = pair;
+        const sa = this.stateFor(a), sb = this.stateFor(b);
+        const ga = canSpend(sa, this.cfg, now), gb = canSpend(sb, this.cfg, now);
+        if (!ga.ok || !gb.ok) continue;
+        // avoid repeating same pair too often
+        const pairKey = [a.data.id,b.data.id].sort().join('|');
+        const k = `pair:${pairKey}:${Math.floor((this.getHour?.()??0))}`;
+        if (this._seen?.has(k)) continue;
+        this._seen = this._seen || new Set(); this._seen.add(k);
+        await this.runExchange(a, b, room, phase);
+        return; // one event per tick
+      }
     }
 
-    // (c) Unprompted visitor address: at most once per visit, only if enabled and visitor interacted.
-    if (this.cfg.autoVisitor && !this.cfg.muteInitiated && !this._visitorGreeted && this._visitorInteracted) {
-      const candidates = house.agents.filter(a => !a.busy && route(a.data).ok).sort((x,y)=>this.stateFor(y).sociability-this.stateFor(x).sociability);
-      const cand = candidates[0];
-      if (cand) {
-        const st = this.stateFor(cand);
-        const gate = canSpend(st, this.cfg, now);
-        if (gate.ok && this.budgetRemaining() > 0) {
-          await this.runVisitorGreeting(cand, phase);
+    // (c) Resident-initiated contact: unprompted visitor address and studio knocks (upgrade-2).
+    // At most once per visit each, only if enabled, unmuted, and visitor has interacted or lingered.
+    if (this.cfg.autoVisitor && !this.cfg.muteInitiated) {
+      if (!this._visitorGreeted && this._visitorInteracted) {
+        const isZordon = a => (a.data.name || '').toLowerCase() === 'zordon';
+        const candidates = house.agents.filter(a => !a.busy && route(a.data).ok)
+          .sort((x, y) => (Number(isZordon(y)) - Number(isZordon(x))) || (this.stateFor(y).sociability - this.stateFor(x).sociability));
+        const cand = candidates[0];
+        if (cand) {
+          const st = this.stateFor(cand);
+          const gate = canSpend(st, this.cfg, now);
+          if (gate.ok && this.budgetRemaining() > 0) {
+            await this.runVisitorGreeting(cand, phase);
+            return;
+          }
+        }
+      }
+      // Zordon may knock on another resident's studio when sociability is high (same caps, no exceptions).
+      if (!this._knocked) {
+        const zordon = house.agents.find(a => (a.data.name || '').toLowerCase() === 'zordon' && !a.busy && route(a.data).ok && this.stateFor(a).sociability > 0.7);
+        const target = zordon && house.agents.find(a => a !== zordon && !a.busy && route(a.data).ok && a.room?.slot?.type === 'studio');
+        if (target && canSpend(this.stateFor(zordon), this.cfg, now).ok) {
+          await this.runStudioKnock(zordon, target, phase, now);
           return;
         }
       }
@@ -458,6 +476,27 @@ export class Routine {
       agent.bubble = line;
       agent.messages.push({ role:'assistant', content: line });
       this.onNotice({ type:'visitor-greeting', agent, text: `${agent.data.name}: ${line} (estimated about ${formatMicros(est.micros || 0)}).` });
+    } catch {
+      // ignore; simulation continues
+    }
+  }
+
+  async runStudioKnock(zordon, target, phase, now = Date.now()) {
+    if (this.budgetRemaining() <= 0 || this.cfg.muteInitiated) return;
+    const sz = this.stateFor(zordon);
+    const est = estimateCall(zordon, [{ role: 'user', content: 'Knock on a studio door.' }], 80);
+    if ((est.micros || 0) > this.budgetRemaining()) return;
+    if (!canSpend(sz, this.cfg, now).ok) return;
+    try {
+      noteSpend(sz, now);
+      const prompt = `You are ${zordon.data.name}. During the ${phase.name} phase, your sociability is high and ${target.data.name} is in their studio. Knock on their door with one short, in-character line (max 25 words), warm and direct. No preamble.`;
+      const r = await ask(zordon, [{ role: 'user', content: prompt }], () => {}, undefined);
+      const line = (r.text || '').trim();
+      if (!line) return;
+      this._knocked = true;
+      zordon.bubble = line;
+      zordon.messages.push({ role: 'assistant', content: line });
+      this.onNotice({ type: 'studio-knock', agent: zordon, text: `${zordon.data.name} knocked on ${target.data.name}'s studio: “${line}” (estimated about ${formatMicros(est.micros || 0)}).` });
     } catch {
       // ignore; simulation continues
     }

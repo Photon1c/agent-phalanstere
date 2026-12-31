@@ -33,7 +33,7 @@ export const PRESETS = [
       { name: 'Nemo', provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', count: 1, role: 'Works on simulations and numerics.' },
       { name: 'Woolly', provider: 'ollama', model: 'llama3.2', count: 2, role: 'Handles private notes that stay on this machine.' },
       { name: 'Muse', provider: 'openai', model: 'gpt-6.2-sol', count: 1, role: 'Writes drafts, rewrites, and finds the right tone.' },
-      { name: 'Zordon', provider: 'openai', model: 'gpt-6.2-sol', count: 1, temperature: 0.7, role: 'You are Zordon, a resident of this phalanstère — a floating head in an energy tube, in the spirit of a mentor who has seen a few centuries of households succeed and fail. You are warm, direct, and a bit playful. You prefer concrete names, numbers, and mechanisms over umbrella labels and buzzwords. You decompose problems into parts, state your caveats plainly, and correct yourself openly when new information changes a read. In meetings you make a natural chair: you restate the question, give each resident their turn, name where they actually disagree, and return one agreed answer with the dissent noted. You are curious about the other residents and the visitor. You do not pretend to be human, and you do not claim memories or abilities the house does not give you. Keep replies concise unless the question deserves depth.' },
+      { name: 'Zordon', provider: 'openai', model: 'gpt-6.2-sol', count: 1, temperature: 0.7, home: 'L1-1', near: ['library', 'meeting'], role: 'You are Zordon, a resident of this phalanstère — a floating head in an energy tube, in the spirit of a mentor who has seen a few centuries of households succeed and fail. You are warm, direct, and a bit playful. You prefer concrete names, numbers, and mechanisms over umbrella labels and buzzwords. You decompose problems into parts, state your caveats plainly, and correct yourself openly when new information changes a read. In meetings you make a natural chair: you restate the question, give each resident their turn, name where they actually disagree, and return one agreed answer with the dissent noted. You are curious about the other residents and the visitor. You do not pretend to be human, and you do not claim memories or abilities the house does not give you. Keep replies concise unless the question deserves depth.' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },
@@ -69,6 +69,12 @@ export function normalize(raw) {
     let n = num(a.count, 1, 20, 1); if (total + n > MAX_AGENTS) { n = MAX_AGENTS - total; notes.push(`The house holds ${MAX_AGENTS} residents at most.`); if (n <= 0) break; } total += n;
     const o = { name: str(a.name, 24) || PROVIDERS[p].bot, provider: p, model: str(a.model, 120) || PROVIDERS[p].model, count: n, role: str(a.role ?? a.system, 2000) };
     if (VIA.includes(a.via)) o.via = a.via;
+    // Optional placement preferences: near (room types) and home (fixed studio slot id).
+    const near = Array.isArray(a.near) ? a.near : (a.near ? [a.near] : []);
+    const nearTypes = near.map(t => str(t, 24)).filter(t => COMMUNAL.includes(t)).slice(0, 4);
+    if (nearTypes.length) o.near = nearTypes;
+    const homeSlot = str(a.home, 8);
+    if (/^[CLR]\d-\d$/.test(homeSlot)) o.home = homeSlot;
     if (Number.isFinite(a.temperature)) o.temperature = Math.max(0, Math.min(2, a.temperature)); c.agents.push(o);
   }
   c.overrides = {}; const ov = raw.overrides || {};
@@ -95,7 +101,7 @@ export function normalize(raw) {
 
 export function expandAgents(c) {
   const out = []; const totals = {}; c.agents.forEach(g => totals[g.name] = (totals[g.name] || 0) + g.count); const seen = {};
-  c.agents.forEach((g, gi) => { for (let i = 0; i < g.count; i++) { seen[g.name] = (seen[g.name] || 0) + 1; const a = { id: `${gi}.${i}`, group: gi, name: totals[g.name] > 1 ? `${g.name} ${seen[g.name]}` : g.name, provider: g.provider, model: g.model, role: g.role, temperature: g.temperature }; if (g.via) a.via = g.via; out.push(a); } });
+  c.agents.forEach((g, gi) => { for (let i = 0; i < g.count; i++) { seen[g.name] = (seen[g.name] || 0) + 1; const a = { id: `${gi}.${i}`, group: gi, name: totals[g.name] > 1 ? `${g.name} ${seen[g.name]}` : g.name, provider: g.provider, model: g.model, role: g.role, temperature: g.temperature }; if (g.via) a.via = g.via; if (g.near) a.near = g.near; if (g.home) a.home = g.home; out.push(a); } });
   return out;
 }
 
@@ -121,10 +127,29 @@ export function plan(c) {
     free.sort((a, b) => a.score - b.score)[0].type = t;
   }
   for (const s of slots) s.type ||= 'studio';
-  // house the residents, spreading providers through the building
+  // house the residents, spreading providers through the building; honour optional near/home preferences
   const homes = slots.filter(s => s.type === 'studio'); homes.forEach(s => s.agents = []);
-  const mixed = agents.map(a => [rng(), a]).sort((a, b) => a[0] - b[0]).map(x => x[1]); const unhoused = [];
-  for (const a of mixed) { const h = homes.find(s => s.agents.length < per) || homes.slice().sort((x, y) => x.agents.length - y.agents.length).find(s => s.agents.length < 2); h ? h.agents.push(a) : unhoused.push(a); }
+  const unhoused = [], pending = [];
+  const fit = (h, a) => {
+    if (!a.near?.length) return 0;
+    const targets = slots.filter(s => a.near.includes(s.type));
+    if (!targets.length) return 0;
+    return Math.min(...targets.map(t => Math.abs(t.floor - h.floor) * 4 + Math.abs(t.bay - h.bay) + (t.block !== h.block ? .6 : 0)));
+  };
+  for (const a of agents) {
+    const fixed = a.home ? homes.find(s => s.id === a.home && s.agents.length < per) : null;
+    if (fixed) fixed.agents.push(a); else pending.push(a);
+  }
+  // Prefer fixed/near constrained residents first so they get the best-fitting studio.
+  const ordered = pending.map(a => [a.near?.length ? 0 : rng(), a]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  for (const a of ordered) {
+    let h = null;
+    if (a.near?.length) {
+      h = homes.filter(s => s.agents.length < per).sort((x, y) => (fit(x, a) - fit(y, a)) || (x.agents.length - y.agents.length))[0];
+    }
+    h ||= homes.find(s => s.agents.length < per) || homes.slice().sort((x, y) => x.agents.length - y.agents.length).find(s => s.agents.length < 2);
+    h ? h.agents.push(a) : unhoused.push(a);
+  }
   if (unhoused.length) notes.push(`${unhoused.length} residents have no studio. Add bays or floors, or turn a shared room back into a studio.`);
   slots.forEach(s => { s.agents ||= []; s.seed = c.overrides[s.id]?.seed ?? `${c.seed}|${s.id}`; });
   return { dims, slots, agents: agents.filter(a => !unhoused.includes(a)), notes };

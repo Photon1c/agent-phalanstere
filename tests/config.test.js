@@ -105,3 +105,24 @@ test('the bundled example config and presets still load', () => {
 test('repo link is exported for public wording', () => {
   assert.match(REPO_URL, /^https:\/\/github\.com\//);
 });
+
+test('optional near/home placement preferences are normalized and honoured', () => {
+  const { config, notes } = normalize({
+    name: 'Placement',
+    agents: [{ name: 'Zordon', provider: 'openai', near: ['library', 'meeting', 'bogus'], home: 'L1-1' }],
+  });
+  assert.deepEqual(config.agents[0].near, ['library', 'meeting']);
+  assert.equal(config.agents[0].home, 'L1-1');
+  assert.equal(notes.length, 0);
+  const P = plan(config);
+  const home = P.slots.find(s => (s.agents || []).some(a => a.name === 'Zordon'));
+  assert.equal(home.type, 'studio');
+  assert.equal(home.id, 'L1-1');
+  // near works even without a fixed home
+  const { config: c2 } = normalize({ name: 'Near only', rooms: { library: 1, meeting: 1 }, agents: [{ name: 'Zordon', provider: 'openai', near: ['library', 'meeting'] }] });
+  const P2 = plan(c2);
+  const h2 = P2.slots.find(s => (s.agents || []).some(a => a.name === 'Zordon'));
+  assert.equal(h2.type, 'studio');
+  const lib = P2.slots.find(s => s.type === 'library'), mt = P2.slots.find(s => s.type === 'meeting');
+  assert.ok(Math.abs(h2.floor - lib.floor) <= 1 && Math.abs(h2.floor - mt.floor) <= 1);
+});

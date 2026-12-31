@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './helpers.js';
+import { memoryStorage, jsonResponse, sseResponse, sse } from './helpers.js';
 
 const { normalize } = await import('../public/js/config.js');
 const { DEFAULT_ROUTINE, Routine, normalizeRoutine, phaseForHour, isQuietHour, createResidentState, journalSummary, loadJournal, saveJournal, clearJournal, canSpend, noteSpend } = await import('../public/js/routine.js');
@@ -151,4 +152,119 @@ test('Zordon routine targets library, meeting and conservatory by phase', async 
   assert.equal(r.stateFor(z).targetType, 'conservatory');
   h = 2; await r.tick(); // night
   assert.equal(r.stateFor(z).targetType, 'studio');
+});
+
+
+// Mock OpenRouter provider (no real keys, no real network) for threshold-event tests.
+async function mockLine({ reply = 'A crisp in-character line.' } = {}) {
+  const or = await import('../public/js/accounts/openrouter.js');
+  const L = await import('../public/js/lines.js');
+  const session = memoryStorage(), local = memoryStorage();
+  globalThis.localStorage = local;
+  globalThis.sessionStorage = session;
+  const chatCalls = [];
+  const models = [
+    { id: 'openai/gpt-6.2-sol', name: 'GPT-6.2 Sol', pricing: { prompt: '0.000001', completion: '0.000004' } },
+  ];
+  const fetchMock = async (url, init = {}) => {
+    const u = String(url);
+    if (u === './') return new Response('', { status: 404 });
+    if (u.endsWith('/api/v1/key')) return jsonResponse({ data: { limit: 10, limit_remaining: 9.9, usage: 0.1 } });
+    if (u.endsWith('/api/v1/models')) return jsonResponse({ data: models });
+    if (u.endsWith('/api/v1/chat/completions')) {
+      chatCalls.push(init.body ? JSON.parse(init.body) : null);
+      return sseResponse(sse([
+        { choices: [{ delta: { content: reply } }] },
+        { choices: [], usage: { prompt_tokens: 30, completion_tokens: 10, cost: 0.00007 } },
+        '[DONE]',
+      ]));
+    }
+    throw new Error('unexpected URL ' + u);
+  };
+  globalThis.fetch = fetchMock;
+  session.setItem('phalanstere.openrouter.key.v1', 'sk-or-v1-test-key-not-real');
+  or.configure({ fetch: fetchMock, session, local, apiBase: 'https://openrouter.ai/api/v1', location: { href: 'https://house.example/', origin: 'https://house.example', pathname: '/' }, history: { replaceState() {} }, navigate() {} });
+  L.resetStateForTests();
+  await L.connect();
+  return { L, chatCalls };
+}
+
+function mkSimHouse() {
+  const mkRoom = (id, type, label) => ({ label, slot: { id, type }, spots: [{ x: 0, y: 0, z: 0, face: 0, busy: null }], social: type !== 'studio' });
+  const studio = mkRoom('C0-0', 'studio', 'Studio 1'), library = mkRoom('C0-1', 'library', 'Library');
+  const mkAgent = (id, name, room) => ({ data: { id, name, role: 'You are ' + name + '.', provider: 'openai', model: 'openai/gpt-6.2-sol' }, room, home: studio, busy: 0, state: 'idle', dwell: 10, goto(r, s) { this.room = r; this.spot = s; }, doing: () => 'idle', messages: [] });
+  const z = mkAgent('9.0', 'Zordon', studio), m = mkAgent('0.0', 'Muse', library);
+  const house = { agents: [z, m], rooms: new Map([['C0-0', studio], ['C0-1', library]]) };
+  return { house, z, m, studio, library };
+}
+
+test('threshold events fire through mock provider, honour mute and daily budget, and simulation continues', async () => {
+  const { L, chatCalls } = await mockLine();
+  const { house, z, m, library } = mkSimHouse();
+  z.room = library; // Zordon and Muse collide in the library
+  const notices = [];
+  const r = new Routine({
+    getHouse: () => house,
+    getHour: () => 10,
+    setHour: () => {},
+    getConnected: () => true,
+    getBudgetMicros: () => L.lines.spendMicros,
+    onNotice: n => notices.push(n),
+  });
+  z.goto = () => {}; m.goto = () => {}; // keep both residents in the library for the collision test
+  r.running = true;
+  r.reset(house);
+  r.configure({ enabled: true, autoVisitor: false, muteInitiated: true, maxCallsPerHour: 2, maxCallsPerDay: 3, dailyBudgetMicros: 50000 });
+  r.stateFor(z).sociability = 0.9; r.stateFor(m).sociability = 0.9;
+
+  await r.tick();
+  assert.equal(chatCalls.length, 0, 'mute suppresses resident-initiated events');
+  assert.ok(r.stateFor(z).bubble, 'simulation still produces thought bubbles');
+
+  r.configure({ muteInitiated: false });
+  z.room = library; m.room = library; z.state = 'idle'; m.state = 'idle';
+  r.stateFor(z).sociability = 0.9; r.stateFor(m).sociability = 0.9;
+  await r.tick();
+  assert.equal(chatCalls.length, 2, 'collision exchange makes two short calls');
+  assert.ok(notices.some(n => n.type === 'exchange'));
+
+  // Spend cap hit: no more provider calls, but simulation keeps running.
+  r.configure({ dailyBudgetMicros: 1 });
+  r._seen.clear();
+  z.room = library; m.room = library; z.state = 'idle'; m.state = 'idle';
+  r.stateFor(z).sociability = 0.9; r.stateFor(m).sociability = 0.9;
+  await r.tick();
+  assert.equal(chatCalls.length, 2, 'daily budget cap stops further calls');
+  assert.ok(r.stateFor(m).bubble);
+  L.resetStateForTests();
+});
+
+test('Zordon visitor greeting and studio knock happen at most once per visit under caps', async () => {
+  const { L, chatCalls } = await mockLine();
+  const { house, z, m, library } = mkSimHouse();
+  const notices = [];
+  const r = new Routine({
+    getHouse: () => house,
+    getHour: () => 10,
+    setHour: () => {},
+    getConnected: () => true,
+    getBudgetMicros: () => L.lines.spendMicros,
+    onNotice: n => notices.push(n),
+  });
+  r.running = true;
+  r.reset(house);
+  r.configure({ enabled: true, autoVisitor: true, muteInitiated: false, maxCallsPerHour: 5, maxCallsPerDay: 6, dailyBudgetMicros: 50000 });
+  r.stateFor(z).sociability = 0.95;
+  r.markVisitorInteracted();
+  m.room = m.home; // Muse is in their studio
+
+  await r.tick();
+  assert.equal(chatCalls.length, 1);
+  assert.ok(notices.some(n => n.type === 'visitor-greeting' && n.agent === z), 'Zordon preferred for visitor greeting');
+  await r.tick();
+  assert.equal(chatCalls.length, 2);
+  assert.ok(notices.some(n => n.type === 'studio-knock' && n.agent === z), 'Zordon knocks on studio when sociable');
+  await r.tick();
+  assert.equal(chatCalls.length, 2, 'no repeats within the visit');
+  L.resetStateForTests();
 });

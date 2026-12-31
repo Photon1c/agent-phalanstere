@@ -27,6 +27,7 @@ function proto(provider, color) {
 export class Agent {
   constructor(data, color, home, world) {
     this.data = data; this.color = color; this.home = home; this.world = world; this.rng = makeRng(world.seed + data.id); this.root = new THREE.Group(); this.root.userData.agent = this;
+    this.variant = ((data.name || '').toLowerCase() === 'zordon' || /floating head|energy tube/i.test(data.role || '')) ? 'zordon' : 'default';
     const P = proto(data.provider, color), u = this.u = { uLamp: { value: new THREE.Vector3(0, 2.4, 1.4) }, uLampC: { value: new THREE.Color(0xffe2b8) }, uLampI: { value: .5 } }, mat = roomMaterial(u, false);
     const M = (g, m) => { const q = new THREE.Mesh(g, m); q.castShadow = m !== glowMat; return q; };
     this.body = new THREE.Group(); this.body.position.y = .24; const b = M(P.body.s, mat); b.receiveShadow = true; this.body.add(b); if (P.body.g) this.body.add(M(P.body.g, glowMat));
@@ -89,20 +90,25 @@ export class Agent {
     else { const L = this.world.social; let t = r() * L.reduce((s, q) => s + q.social, 0); for (const m of L) if ((t -= m.social) <= 0) { const f = m.spots.filter(s => !s.busy); if (f.length) { this.dwell = r.range(12, 34); this.goto(m, r.pick(f)); } return; } }
   }
   update(dt, t) {
-    const pos = this.root.position; let bob = 0, swing = 0, sit = 0, type = 0;
+    const pos = this.root.position, glide = this.variant === 'zordon'; let bob = 0, swing = 0, sit = 0, type = 0;
     if (this.state === 'walk') {
-      let left = dt * this.speed * (this.busy ? 1.9 : 1);
+      let left = dt * this.speed * (glide ? 1.18 : 1) * (this.busy ? 1.9 : 1);
       while (left > 0 && this.path.length) { const q = this.path[0], dx = q.x - pos.x, dy = q.y - pos.y, dz = q.z - pos.z, L = Math.hypot(dx, dy, dz); if (Math.hypot(dx, dz) > .02) this.want = Math.atan2(dx, dz); if (L <= left) { pos.copy(q); this.path.shift(); left -= L; } else { pos.x += dx / L * left; pos.y += dy / L * left; pos.z += dz / L * left; left = 0; } }
-      swing = Math.sin(t * 9 + this.phase) * .65; bob = Math.abs(Math.sin(t * 9 + this.phase)) * .045;
+      if (glide) bob = .18 + Math.sin(t * 2.2 + this.phase) * .07;
+      else { swing = Math.sin(t * 9 + this.phase) * .65; bob = Math.abs(Math.sin(t * 9 + this.phase)) * .045; }
       if (!this.path.length) { this.state = 'idle'; if (this.finish) { const f = this.finish; this.finish = null; if (this.spot !== f.spot) this.goto(f.room, f.spot); } }
     } else {
-      this.want = this.spot.face + this.room.ry; sit = this.spot.sit; bob = Math.sin(t * 1.7 + this.phase) * .012; type = ['desk', 'bench', 'console', 'cook', 'printer', 'assembly', 'arcade', 'piano', 'drums', 'foosball'].includes(this.spot.kind) ? 1 : 0;
+      this.want = this.spot.face + this.room.ry; sit = this.spot.sit;
+      bob = glide ? .18 + Math.sin(t * 2.2 + this.phase) * .07 : Math.sin(t * 1.7 + this.phase) * .012;
+      type = ['desk', 'bench', 'console', 'cook', 'printer', 'assembly', 'arcade', 'piano', 'drums', 'foosball'].includes(this.spot.kind) ? 1 : 0;
       if (!this.busy && (this.dwell -= dt) <= 0) { this.dwell = this.rng.range(8, 20); this.next(); }
     }
-    let da = (this.want - this.root.rotation.y) % (2 * PI); if (da > PI) da -= 2 * PI; if (da < -PI) da += 2 * PI; this.root.rotation.y += da * Math.min(1, dt * 9);
-    this.sitY = (this.sitY || 0) + (sit - (this.sitY || 0)) * Math.min(1, dt * 7); const k = this.sitY > .1 ? 1 : 0; this.body.position.y = .24 + bob + this.sitY * .82 - k * .06;
+    let da = (this.want - this.root.rotation.y) % (2 * PI); if (da > PI) da -= 2 * PI; if (da < -PI) da += 2 * PI; this.root.rotation.y += da * Math.min(1, dt * (glide ? 5 : 9));
+    this.sitY = (this.sitY || 0) + ((glide ? 0 : sit) - (this.sitY || 0)) * Math.min(1, dt * 7); const k = this.sitY > .1 ? 1 : 0;
+    this.body.position.y = (glide ? .62 : .24) + bob + this.sitY * .82 - k * .06;
+    if (this.zordonFx) this.zordonFx.position.y = bob;
     this.legs.forEach((l, i) => { l.position.y = .26 + this.sitY * .82; l.position.z = k * .1; l.rotation.x = k ? -1.25 : (i ? swing : -swing); });
-    this.arms.forEach((a, i) => { a.rotation.x = this.state === 'walk' ? (i ? -swing : swing) : type ? -1.25 + Math.sin(t * (this.busy ? 19 : 11) + i * 2 + this.phase) * .13 : Math.sin(t * 1.3 + i) * .06; });
+    this.arms.forEach((a, i) => { a.rotation.x = glide ? Math.sin(t * 1.1 + i) * .05 : (this.state === 'walk' ? (i ? -swing : swing) : type ? -1.25 + Math.sin(t * (this.busy ? 19 : 11) + i * 2 + this.phase) * .13 : Math.sin(t * 1.3 + i) * .06); });
     this.shadow.visible = this.sitY < .1; const bl = (t + this.phase) % 4.3; this.eyes.scale.y = bl < .12 ? .12 : 1; this.body.rotation.z = this.busy ? Math.sin(t * 4 + this.phase) * .03 : 0;
   }
   doing() {

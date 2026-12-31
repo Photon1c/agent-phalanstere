@@ -30,7 +30,7 @@ const house = { group: null, rooms: new Map(), agents: [], hands: null, front: n
 let cfg = null, draft = null, token = 0, sel = null, hover = null, names = false, frontsOn = false; const past = [];
 let imported = false, roleAck = new Set(), editingMap = new Set();
 let touring = false, tourTimers = [], tourToken = 0;
-const meeting = { running: false, abort: null, participants: [] };
+const meeting = { running: false, abort: null, participants: [], chairId: null };
 let meetSel = null;
 let routine = null;
 $('repoLink').href = REPO_URL; $('aboutRepo').href = REPO_URL;
@@ -344,6 +344,17 @@ function paintMeet() {
   const bits = [];
   if (!room) bits.push('This house has no meeting room. Add one under Shared rooms and build the house first.');
   else if (chosen.length !== 3) bits.push(open.length < 3 ? 'Three residents with an open line are needed for a meeting.' : `Choose three residents (${chosen.length} chosen).`);
+  const chairWrap = $('meetChairWrap'), chairSel = $('meetChair');
+  if (chairWrap && chairSel) {
+    // Default to Zordon when included, unless the visitor chooses another chair (upgrade-2).
+    const z = chosen.find(a => (a.data.name || '').toLowerCase() === 'zordon');
+    const defaultChair = z || chosen[0] || null;
+    if (meeting.chairId && !chosen.some(a => a.data.id === meeting.chairId)) meeting.chairId = null;
+    const chair = chosen.find(a => a.data.id === meeting.chairId) || defaultChair;
+    chairWrap.hidden = !chosen.length || meeting.running;
+    chairSel.innerHTML = chosen.map(a => `<option value="${esc(a.data.id)}" ${chair === a ? 'selected' : ''}>${esc(a.data.name)}${a === z ? ' (default chair)' : ''}</option>`).join('');
+    if (!meeting.running) chairSel.onchange = () => { meeting.chairId = chairSel.value; };
+  }
   if (est) bits.push(estimateText(est, 'Estimated cost for 7 calls'));
   $('meetEst').textContent = bits.join(' ');
   const ready = !!room && !!q && chosen.length === 3 && !meeting.running;
@@ -393,8 +404,11 @@ async function startMeeting() {
     const second = await Promise.all(chosen.map((a, i) => call(a, `${qline}\n\nFirst answers:\n${t1}\n\nYou are ${a.data.name}. Reply to the other two residents: say what you agree with, what you dispute, and what the group should conclude. Under 100 words.`, r2[i])));
     const fail2 = second.find(f => !f.ok); if (fail2) return stopWith(fail2.aborted ? 'Stopped.' : (fail2.error || 'A participant could not reply.'));
     const t2 = chosen.map((a, i) => `${a.data.name}: ${second[i].text}`).join('\n\n');
-    // Chair preference: Zordon chairs by default when present (upgrade-2).
-    const chairIndex = Math.max(0, chosen.findIndex(a => (a.data.name || '').toLowerCase() === 'zordon'));
+    // Chair: visitor's choice, otherwise Zordon by default when present (upgrade-2).
+    const chosenId = $('meetChair')?.value || meeting.chairId;
+    const selectedIdx = chosenId ? chosen.findIndex(a => a.data.id === chosenId) : -1;
+    const defaultIdx = chosen.findIndex(a => (a.data.name || '').toLowerCase() === 'zordon');
+    const chairIndex = selectedIdx >= 0 ? selectedIdx : Math.max(0, defaultIdx);
     const chair = chosen[chairIndex], fel = add('final'); fel.innerHTML = `<h3>${dot(chair.data.provider)}${esc(chair.data.name)} <small>chair · agreed answer</small></h3>`; const fp = document.createElement('p'); fp.textContent = 'Writing the summary…'; fel.append(fp);
     const sum = await call(chair, `${qline}\n\nFirst answers:\n${t1}\n\nReplies:\n${t2}\n\nYou are ${chair.data.name}, chairing this meeting. Restate the question, give each resident their turn in brief, name where they actually disagree, and return one agreed answer for the visitor in under 180 words. Note the dissent explicitly if it matters.`, fel);
     if (!sum.ok) return stopWith(sum.aborted ? 'Stopped before a summary was written.' : (sum.error || 'The summary could not be written.'));
