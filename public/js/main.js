@@ -491,7 +491,7 @@ function placeTags() { const w = innerWidth, h = innerHeight, near = camera.posi
 /* ---------- configuration panel ---------- */
 function openPanel(v) { $('panel').hidden = !v; $('open').setAttribute('aria-expanded', v); if (v && innerWidth <= 900) { sel = null; $('card').hidden = true; } }
 function tab(t) { for (const n of ['building', 'residents', 'memory', 'file']) { const tb=$('t-'+n), pb=$('p-'+n); if(!tb||!pb) continue; tb.setAttribute('aria-selected', n === t); pb.hidden = n !== t; } if (t === 'file') { $('json').value = JSON.stringify(draft, null, 2); paintPresets(); } if (t === 'memory') { paintMemory(); } }
-for (const n of ['building', 'residents', 'file']) $('t-' + n).onclick = () => tab(n);
+for (const n of ['building', 'residents', 'memory', 'file']) $('t-' + n).onclick = () => tab(n);
 $('open').onclick = () => { cancelTour(); openPanel($('panel').hidden); }; $('closePanel').onclick = () => openPanel(false); $('closeCard').onclick = () => { cancelTour(); select(null); overview(); }; $('home').onclick = () => { cancelTour(); select(null); overview(); };
 const stepper = (id, label, v, lo, hi, st = 1) => `<div class="step"><span id="${id}l">${label}</span><button data-s="${id}" data-d="${-st}" aria-label="Fewer: ${label}" ${v <= lo ? 'disabled' : ''}>−</button><output id="${id}">${v}</output><button data-s="${id}" data-d="${st}" aria-label="More: ${label}" ${v >= hi ? 'disabled' : ''}>+</button></div>`;
 const B = { floors: ['Floors', 1, 6], centralBays: ['Central bays', 3, 9, 2], wingBays: ['Bays per wing', 0, 5], agentsPerStudio: ['Residents per studio', 1, 2] };
@@ -566,7 +566,7 @@ function paintResFields() {
   $('addG').disabled = draft.agents.reduce((s, g) => s + g.count, 0) >= MAX_AGENTS; $('addG').onclick = () => { const used = new Set(draft.agents.map(g => g.provider)), p = Object.keys(PROVIDERS).find(k => !used.has(k)) || 'anthropic'; draft.agents.push({ name: PROVIDERS[p].bot, provider: p, model: PROVIDERS[p].model, count: 1, role: '' }); paintResidents(); touch(); $('g' + (draft.agents.length - 1) + 'name').focus(); };
 }
 $('panel').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; const id = b.dataset.s, [kind, key] = [id[0], id.slice(2)], obj = kind === 'b' ? draft.building : kind === 'r' ? draft.rooms : draft.agents[key], k = kind === 'g' ? 'count' : key, [lo, hi] = kind === 'b' ? [B[key][1], B[key][2]] : kind === 'r' ? [0, 6] : [1, 20]; let v = Math.max(lo, Math.min(hi, obj[k] + +b.dataset.d)); if (kind === 'g' && v > obj[k] && draft.agents.reduce((s, g) => s + g.count, 0) >= MAX_AGENTS) { toast(`The house holds ${MAX_AGENTS} residents at most.`); v = obj[k]; } obj[k] = v; $(id).textContent = v; const [m, p] = $(id).parentNode.querySelectorAll('button'); m.disabled = v <= lo; p.disabled = v >= hi; touch(); });
-function commit(raw, opts = {}) { const { config, notes } = normalize(raw); if (cfg) past.push(cfg); if (past.length > 30) past.shift(); return build(config, { ...opts, notes: [...(opts.notes || []), ...notes] }); }
+async function commit(raw, opts = {}) { const { config, notes } = normalize(raw); if (cfg) past.push(cfg); if (past.length > 30) past.shift(); const r = await build(config, { ...opts, notes: [...(opts.notes || []), ...notes] }); syncRoutine(); return r; }
 $('build').onclick = () => { commit(draft); if (innerWidth <= 900) openPanel(false); }; $('undo').onclick = () => { if (past.length) build(past.pop()); };
 
 /* file and presets */
@@ -587,10 +587,10 @@ async function paintPresets() {
   for (const p of saved) try { row(p, true); } catch { /* unreadable preset */ } PRESETS.forEach(p => row(p));
 }
 $('savePreset').onsubmit = async e => { e.preventDefault(); const n = $('presetName').value.trim(); if (!n) return; try { toast(await savePreset(n, normalize(draft).config)); $('presetName').value = ''; paintPresets(); } catch (x) { toast(x.message); } };
-$('memoryForm').onsubmit = e => { e.preventDefault(); const txt = $('memoryText').value.trim(); const type = $('memoryType').value || 'note'; if (!txt) return; addToBoard('visitor', txt, type); $('memoryText').value = ''; toast('Added to blackboard.'); };
-$('memoryClear').onclick = () => { if (!confirm('Clear the whole blackboard?')) return; houseMemory = clearMemory(cfg?.seed || 'house'); paintMemory(); toast('Blackboard cleared.'); };
-$('docSave').onclick = () => { const el = $('sharedDoc'); const txt = el.value; sharedDoc = saveDoc(cfg?.seed || 'house', txt); paintMemory(); toast('Shared doc saved.'); };
-$('docClear').onclick = () => { if (!confirm('Clear shared doc?')) return; sharedDoc = saveDoc(cfg?.seed || 'house', ''); $('sharedDoc').value=''; paintMemory(); toast('Doc cleared.'); };
+const _mf = $('memoryForm'); if (_mf) _mf.onsubmit = e => { e.preventDefault(); const txt = $('memoryText').value.trim(); const type = $('memoryType').value || 'note'; if (!txt) return; addToBoard('visitor', txt, type); $('memoryText').value = ''; toast('Added to blackboard.'); };
+const _mc = $('memoryClear'); if (_mc) _mc.onclick = () => { if (!confirm('Clear the whole blackboard?')) return; houseMemory = clearMemory(cfg?.seed || 'house'); paintMemory(); toast('Blackboard cleared.'); };
+const _ds = $('docSave'); if (_ds) _ds.onclick = () => { const el = $('sharedDoc'); const txt = el.value; sharedDoc = saveDoc(cfg?.seed || 'house', txt); paintMemory(); toast('Shared doc saved.'); };
+const _dc = $('docClear'); if (_dc) _dc.onclick = () => { if (!confirm('Clear shared doc?')) return; sharedDoc = saveDoc(cfg?.seed || 'house', ''); const sd=$('sharedDoc'); if (sd) sd.value=''; paintMemory(); toast('Doc cleared.'); };
 
 /* ---------- bottom bar ---------- */
 function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
@@ -771,6 +771,7 @@ async function start(saved) {
   openPanel(innerWidth > 1100); tab('building');
   let n; try { n = normalize(raw || PRESETS[0].config); } catch { n = normalize(PRESETS[0].config); wasImported = false; fromShare = false; }
   await build(n.config, { imported: wasImported, notes: fromShare ? ['Opened from a shared link.'] : [] });
+  syncRoutine();
   if (saved?.draft) { draft = normalize(saved.draft).config; paintPanel(); }
   self.claude?.hot?.snapshot?.(() => ({ cfg, draft }));
   connect(onAccountChange, paintSpend);
