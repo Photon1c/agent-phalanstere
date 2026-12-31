@@ -14,6 +14,7 @@ import {
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
 import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary } from './routine.js';
+import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
 const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -33,6 +34,10 @@ let touring = false, tourTimers = [], tourToken = 0;
 const meeting = { running: false, abort: null, participants: [], chairId: null };
 let meetSel = null;
 let routine = null;
+let houseMemory = [];
+let sharedDoc = '';
+let speakQueue = []; // { id, name, at }
+let currentSpeaker = null;
 $('repoLink').href = REPO_URL; $('aboutRepo').href = REPO_URL;
 
 const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W - .06, H - .24, D)), new THREE.LineBasicMaterial({ color: 0xff5a3c })); outline.visible = false; scene.add(outline);
@@ -125,9 +130,9 @@ function paintCard() {
     const routineLine = rstate ? `<p class="sub" id="routine">${esc(a.routineBubble || rstate.bubble || '')}</p>` : '';
     c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
       <div class="row2"><button id="goHome">See the studio</button><button id="editGroup">Edit resident</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
-      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div></form>${a.messages.length ? '<button id="wipe" class="plain">Clear this conversation</button>' : ''}`;
+      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: side channel, only this resident hears you">Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub">Turn-taking: token shows who has floor (queued if busy). Whisper = private side channel. Decisions → Memory board.</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear this conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
-    $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
+    $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('whisperTalk').onclick = () => { const t = $('say').value.trim(); if (t && !a.busy) talk(a, t, { private: true }); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
     $('stopTalk').onclick = () => a.abort?.abort();
     wireLineButtons(c); wireMapping(c, d);
   }
@@ -232,20 +237,31 @@ function wireMapping(scope, d) {
 /* ---------- talking ---------- */
 function withJournalContext(agent, messages) {
   const st = routine?.stateFor?.(agent);
-  const summary = st ? journalSummary(st, 3) : '';
-  if (!summary) return messages;
-  // Inject as a clearly delimited system note at the front (kept out of visible log).
-  return [{ role: 'system', content: `Recent journal (private notes, last 3 days):\n${summary}\n---\nUse this only as context; do not mention it unless relevant.` }, ...messages];
+  const jSummary = st ? journalSummary(st, 3) : '';
+  const mem = houseMemory.length ? memorySummary(houseMemory, 8) : '';
+  const doc = sharedDoc ? `Shared doc:\n${sharedDoc.slice(0,2000)}\n---` : '';
+  const parts = [];
+  if (jSummary) parts.push(`Recent personal journal (last 3 days):\n${jSummary}`);
+  if (mem) parts.push(`House blackboard (decisions/notes, last 8):\n${mem}`);
+  if (doc) parts.push(doc);
+  if (!parts.length) return messages;
+  return [{ role: 'system', content: parts.join('\n---\n') + '\n---\nUse this only as context; do not quote it verbatim unless asked about house decisions.' }, ...messages];
 }
 
-async function talk(a, text) {
+async function talk(a, text, opts = {}) {
+  const isPrivate = !!opts.private; // side channel: whisper to one resident
   routine?.markVisitorInteracted?.();
   if (!(await ensureRoleAck(a))) return { error: 'Roles were not confirmed.' };
   if (a.busy) return { error: 'Still answering. Press Stop first.' };
+  if (!isPrivate && !requestSpeak(a)) {
+    // turn-taking: queue instead of talking over
+    toast(`${a.data.name} queued — ${currentSpeaker?.name || 'someone'} has the floor.`);
+    return { error: 'Queued', queued: true };
+  }
   if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
   a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.toDesk(); a.tag.classList.add('busy');
   paintLog(a); updateTalk(a); let out;
-  try { out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; }
+  try { out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; if (!isPrivate && out.text) addToBoard(a.data.name, `${a.data.name}: ${text} → ${out.text.slice(0,280)}`, 'note'); }
   catch (e) {
     if (e?.name === 'AbortError') {
       if (a.partial) { a.messages.push({ role: 'assistant', content: a.partial }); a.bubble = a.partial; }
@@ -256,6 +272,7 @@ async function talk(a, text) {
     }
   }
   a.busy--; a.partial = ''; a.abort = null; a.dwell = 25; a.tag.classList.remove('busy');
+  if (!isPrivate) releaseSpeak(a);
   if (sel?.agent === a && $('say') && !$('say').value) paintCard(); else { paintLog(a); updateTalk(a); }
   return out;
 }
@@ -415,7 +432,8 @@ async function startMeeting() {
     const sum = await call(chair, `${qline}\n\nFirst answers:\n${t1}\n\nReplies:\n${t2}\n\nYou are ${chair.data.name}, chairing this meeting. Restate the question, give each resident their turn in brief, name where they actually disagree, and return one agreed answer for the visitor in under 180 words. Note the dissent explicitly if it matters.`, fel);
     if (!sum.ok) return stopWith(sum.aborted ? 'Stopped before a summary was written.' : (sum.error || 'The summary could not be written.'));
     for (const a of chosen) a.messages.push({ role: 'note', content: `Meeting on “${q}”:\n${sum.text}` });
-    toast('The meeting ended with one agreed answer.');
+    addToBoard(chair.data.name, `Meeting: ${q} → ${sum.text.slice(0, 400)}`, 'meeting');
+    toast('The meeting ended with one agreed answer (saved to Memory board).');
     meeting.running = false; meeting.abort = null; chosen.forEach(a => { a.dwell = 20; a.toDesk(); });
     paintMeet(); if (sel?.agent && !$('say')?.value) paintCard();
   } catch (e) { stopWith(messageFor(e).text); }
@@ -472,7 +490,7 @@ function placeTags() { const w = innerWidth, h = innerHeight, near = camera.posi
 
 /* ---------- configuration panel ---------- */
 function openPanel(v) { $('panel').hidden = !v; $('open').setAttribute('aria-expanded', v); if (v && innerWidth <= 900) { sel = null; $('card').hidden = true; } }
-function tab(t) { for (const n of ['building', 'residents', 'file']) { $('t-' + n).setAttribute('aria-selected', n === t); $('p-' + n).hidden = n !== t; } if (t === 'file') { $('json').value = JSON.stringify(draft, null, 2); paintPresets(); } }
+function tab(t) { for (const n of ['building', 'residents', 'memory', 'file']) { const tb=$('t-'+n), pb=$('p-'+n); if(!tb||!pb) continue; tb.setAttribute('aria-selected', n === t); pb.hidden = n !== t; } if (t === 'file') { $('json').value = JSON.stringify(draft, null, 2); paintPresets(); } if (t === 'memory') { paintMemory(); } }
 for (const n of ['building', 'residents', 'file']) $('t-' + n).onclick = () => tab(n);
 $('open').onclick = () => { cancelTour(); openPanel($('panel').hidden); }; $('closePanel').onclick = () => openPanel(false); $('closeCard').onclick = () => { cancelTour(); select(null); overview(); }; $('home').onclick = () => { cancelTour(); select(null); overview(); };
 const stepper = (id, label, v, lo, hi, st = 1) => `<div class="step"><span id="${id}l">${label}</span><button data-s="${id}" data-d="${-st}" aria-label="Fewer: ${label}" ${v <= lo ? 'disabled' : ''}>−</button><output id="${id}">${v}</output><button data-s="${id}" data-d="${st}" aria-label="More: ${label}" ${v >= hi ? 'disabled' : ''}>+</button></div>`;
@@ -540,7 +558,8 @@ function paintAccounts() {
 }
 function paintResFields() {
   const box = $('resFields'); if (!box) return;
-  box.innerHTML = `${draft.agents.map((g, i) => `<fieldset><legend>${dot(g.provider)}${esc(g.name)}</legend><div class="row2"><label class="f">Name<input id="g${i}name" data-g="${i}" data-k="name" maxlength="24" value="${esc(g.name)}"></label><label class="f">Provider<select id="g${i}prov" data-g="${i}" data-k="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${k === g.provider ? 'selected' : ''}>${p.label}</option>`).join('')}</select></label></div><label class="f">Model<input id="g${i}model" data-g="${i}" data-k="model" list="m-${g.provider}" value="${esc(g.model)}" autocapitalize="off" spellcheck="false"></label>${g.provider === 'openrouter' ? '<p class="note">Pick a model from the live list after connecting OpenRouter, or let it match a suggested model and confirm it under Accounts above.</p>' : g.provider === 'opencode' ? '<p class="note">OpenCode works through the local relay with OPENCODE_API_KEY. Paid models only.</p>' : ''}<label class="f">Role<textarea id="g${i}role" data-g="${i}" data-k="role" rows="2">${esc(g.role)}</textarea></label>${stepper('g-' + i, 'How many', g.count, 1, 20)}<button class="plain" data-rm="${i}">Remove ${esc(g.name)}</button></fieldset>`).join('')}<button id="addG">Add a resident</button>${Object.keys(PROVIDERS).map(p => `<datalist id="m-${p}"></datalist>`).join('')}`;
+  const govHint = `<p class="sub">Governance: adding a roommate? Log a decision in Memory tab first (see docs/governance.md).</p>`;
+  box.innerHTML = govHint + `${draft.agents.map((g, i) => `<fieldset><legend>${dot(g.provider)}${esc(g.name)}</legend><div class="row2"><label class="f">Name<input id="g${i}name" data-g="${i}" data-k="name" maxlength="24" value="${esc(g.name)}"></label><label class="f">Provider<select id="g${i}prov" data-g="${i}" data-k="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${k === g.provider ? 'selected' : ''}>${p.label}</option>`).join('')}</select></label></div><label class="f">Model<input id="g${i}model" data-g="${i}" data-k="model" list="m-${g.provider}" value="${esc(g.model)}" autocapitalize="off" spellcheck="false"></label>${g.provider === 'openrouter' ? '<p class="note">Pick a model from the live list after connecting OpenRouter, or let it match a suggested model and confirm it under Accounts above.</p>' : g.provider === 'opencode' ? '<p class="note">OpenCode works through the local relay with OPENCODE_API_KEY. Paid models only.</p>' : ''}<label class="f">Role<textarea id="g${i}role" data-g="${i}" data-k="role" rows="2">${esc(g.role)}</textarea></label>${stepper('g-' + i, 'How many', g.count, 1, 20)}<button class="plain" data-rm="${i}">Remove ${esc(g.name)}</button></fieldset>`).join('')}<button id="addG">Add a resident</button>${Object.keys(PROVIDERS).map(p => `<datalist id="m-${p}"></datalist>`).join('')}`;
   for (const p in PROVIDERS) if (draft.agents.some(g => g.provider === p)) Promise.resolve(models(p)).then(l => { const d = $('m-' + p); if (d) d.replaceChildren(...l.map(m => { const o = document.createElement('option'); o.value = m; return o; })); });
   box.querySelectorAll('[data-g]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { const g = draft.agents[el.dataset.g], k = el.dataset.k; if (k === 'provider') { const old = PROVIDERS[g.provider]; g.provider = el.value; g.model = PROVIDERS[el.value].model; if (g.name === old.bot) g.name = PROVIDERS[el.value].bot; paintResidents(); touch(); } else g[k] = el.value || (k === 'name' ? PROVIDERS[g.provider].bot : k === 'model' ? PROVIDERS[g.provider].model : ''); touch(); }));
   box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { draft.agents.splice(+b.dataset.rm, 1); paintResidents(); touch(); });
@@ -568,6 +587,10 @@ async function paintPresets() {
   for (const p of saved) try { row(p, true); } catch { /* unreadable preset */ } PRESETS.forEach(p => row(p));
 }
 $('savePreset').onsubmit = async e => { e.preventDefault(); const n = $('presetName').value.trim(); if (!n) return; try { toast(await savePreset(n, normalize(draft).config)); $('presetName').value = ''; paintPresets(); } catch (x) { toast(x.message); } };
+$('memoryForm').onsubmit = e => { e.preventDefault(); const txt = $('memoryText').value.trim(); const type = $('memoryType').value || 'note'; if (!txt) return; addToBoard('visitor', txt, type); $('memoryText').value = ''; toast('Added to blackboard.'); };
+$('memoryClear').onclick = () => { if (!confirm('Clear the whole blackboard?')) return; houseMemory = clearMemory(cfg?.seed || 'house'); paintMemory(); toast('Blackboard cleared.'); };
+$('docSave').onclick = () => { const el = $('sharedDoc'); const txt = el.value; sharedDoc = saveDoc(cfg?.seed || 'house', txt); paintMemory(); toast('Shared doc saved.'); };
+$('docClear').onclick = () => { if (!confirm('Clear shared doc?')) return; sharedDoc = saveDoc(cfg?.seed || 'house', ''); $('sharedDoc').value=''; paintMemory(); toast('Doc cleared.'); };
 
 /* ---------- bottom bar ---------- */
 function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
@@ -584,6 +607,58 @@ $('meetClose').onclick = () => { if (!meeting.running) $('meeting').close(); };
 $('meeting').addEventListener('cancel', e => { if (meeting.running) e.preventDefault(); });
 $('aboutBtn').onclick = () => $('about').showModal(); $('aboutClose').onclick = () => $('about').close();
 let toastT; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 3500 + t.length * 45); }
+function paintMemory() {
+  const box = $('memoryList'); if (!box) return;
+  const list = houseMemory.slice(-30).reverse();
+  box.innerHTML = list.length ? list.map(e => {
+    const d = new Date(e.at).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+    const kind = e.type === 'decision' ? '📌 decision' : e.type === 'meeting' ? '🤝 meeting' : '📝 note';
+    return `<div class="maprow"><b>${esc(kind)} · ${esc(e.author)} <small>${esc(d)}</small></b><p>${esc(e.text)}</p></div>`;
+  }).join('') : '<p class="sub">Empty board. Add a decision like “We agreed to keep library open until 22:00”.</p>';
+  const docEl = $('sharedDoc'); if (docEl && docEl.value !== sharedDoc && document.activeElement !== docEl) docEl.value = sharedDoc;
+  const qEl = $('speakQueue');
+  if (qEl) {
+    const cur = currentSpeaker ? `${currentSpeaker.name} has the floor` : 'No one has the floor';
+    const q = speakQueue.length ? `Queue: ${speakQueue.map(s=>esc(s.name)).join(' → ')}` : 'Queue empty';
+    qEl.innerHTML = `<p class="sub">${esc(cur)}. ${esc(q)}</p><p class="sub">Tip: whisper (side channel) sends only to one resident; meeting decisions auto-save to board.</p>`;
+  }
+}
+
+function addToBoard(author, text, type='note') {
+  if (!text.trim()) return;
+  houseMemory = addMemory(cfg?.seed || 'house', { author, text: text.trim(), type });
+  paintMemory();
+}
+
+function requestSpeak(agent) {
+  if (currentSpeaker && currentSpeaker.id === agent.data.id) return true;
+  if (currentSpeaker) {
+    if (!speakQueue.some(s=>s.id===agent.data.id)) speakQueue.push({ id: agent.data.id, name: agent.data.name, at: Date.now() });
+    paintMemory();
+    return false;
+  }
+  currentSpeaker = { id: agent.data.id, name: agent.data.name, at: Date.now() };
+  agent.tag?.classList.add('speaking');
+  paintMemory();
+  return true;
+}
+
+function releaseSpeak(agent) {
+  agent.tag?.classList.remove('speaking');
+  if (currentSpeaker && currentSpeaker.id === agent.data.id) {
+    const next = speakQueue.shift() || null;
+    currentSpeaker = next;
+    if (next) {
+      const nxtAgent = house.agents.find(a=>a.data.id===next.id);
+      nxtAgent?.tag?.classList.add('speaking');
+      toast(`${next.name} now has the floor.`);
+    }
+  } else {
+    speakQueue = speakQueue.filter(s=>s.id !== agent.data.id);
+  }
+  paintMemory();
+}
+
 function paintStats() { const P = house.plan; const phase = routine ? phaseForHour(hour).name : null; const auto = routine?.cfg?.enabled ? ` · routine ${phase || 'on'}` : ' · routine off'; $('stats').textContent = `${P.agents.length} resident${P.agents.length === 1 ? '' : 's'} in ${P.slots.length} rooms${auto}`; }
 
 function routineConnected() {
@@ -611,6 +686,10 @@ function syncRoutine() {
   const muted = safeStore.get('phalanstere.muteInitiated');
   if (muted !== null) rcfg.muteInitiated = muted === '1';
   // if no connection, keep simulation on but LLM events will never fire (connected check). Respect explicit enabled flag.
+  // Zordon reflection #1 & #4: load shared memory and doc that persist across reloads
+  houseMemory = loadMemory(cfg.seed || 'house');
+  sharedDoc = loadDoc(cfg.seed || 'house');
+  paintMemory();
   routine.configure(rcfg);
   routine.reset(house);
   if (routine.cfg.enabled) routine.start(); else routine.stop();
