@@ -87,6 +87,7 @@ export function normalize(raw) {
     if (Number.isFinite(+rr.maxCallsPerDay)) r.maxCallsPerDay = Math.max(0, Math.min(500, Math.round(+rr.maxCallsPerDay)));
     if (typeof rr.autoMeeting === 'boolean') r.autoMeeting = rr.autoMeeting;
     if (typeof rr.autoVisitor === 'boolean') r.autoVisitor = rr.autoVisitor;
+    if (typeof rr.muteInitiated === 'boolean') r.muteInitiated = rr.muteInitiated;
     if (Object.keys(r).length) c.routine = r;
   }
   return { config: c, notes };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import './helpers.js';
 
 const { normalize } = await import('../public/js/config.js');
-const { DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, isQuietHour, createResidentState, journalSummary, loadJournal, saveJournal, clearJournal } = await import('../public/js/routine.js');
+const { DEFAULT_ROUTINE, Routine, normalizeRoutine, phaseForHour, isQuietHour, createResidentState, journalSummary, loadJournal, saveJournal, clearJournal, canSpend, noteSpend } = await import('../public/js/routine.js');
 
 test('normalizeRoutine clamps and defaults', () => {
   const r = normalizeRoutine({ enabled: false, tickMs: 1, minutesPerTick: 999, quietStart: 22, quietEnd: 6, dailyBudgetMicros: 1200, maxCallsPerHour: 3, maxCallsPerDay: 9, autoMeeting: true, autoVisitor: false });
@@ -72,4 +72,83 @@ test('createResidentState has bounded defaults', () => {
   assert.ok(st.focus >= 0 && st.focus <= 1);
   assert.equal(st.dayCalls, 0);
   assert.deepEqual(st.lastCallTimes, []);
+});
+
+
+test('canSpend enforces hourly and daily caps and noteSpend records calls', () => {
+  const cfg = { ...DEFAULT_ROUTINE, maxCallsPerHour: 2, maxCallsPerDay: 3 };
+  const st = createResidentState({ data: { id: 'x.1', name: 'Muse' } }, 'seed');
+  const now = 1000000;
+  assert.equal(canSpend(st, cfg, now).ok, true);
+  noteSpend(st, now); noteSpend(st, now + 1000);
+  assert.equal(canSpend(st, cfg, now + 2000).ok, false); // hour cap
+  assert.equal(canSpend(st, cfg, now + 3600001).ok, true); // next hour
+  noteSpend(st, now + 3600001);
+  assert.equal(canSpend(st, cfg, now + 7200000).ok, false); // day cap
+});
+
+test('Routine budgetRemaining enforces daily budget cap', () => {
+  let spend = 75000;
+  const r = new Routine({
+    getHouse: () => ({ agents: [] }),
+    getHour: () => 10,
+    getConnected: () => true,
+    getBudgetMicros: () => spend,
+  });
+  r.configure({ dailyBudgetMicros: 50000 });
+  r.daySpendBase = 0;
+  assert.equal(r.budgetRemaining(), 0);
+  spend = 40000;
+  assert.equal(r.budgetRemaining(), 10000);
+});
+
+test('tick with no account connected performs zero provider calls', async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => { calls.push(args[0]); throw new Error('no network allowed'); };
+  const mkRoom = (id, type, label) => ({ label, slot: { id, type }, spots: [{ x: 0, y: 0, z: 0, face: 0, busy: null }], social: type !== 'studio' });
+  const mkAgent = (id, name, room) => ({ data: { id, name, role: '', provider: 'openai', model: 'm' }, room, home: room, busy: 0, state: 'idle', dwell: 10, goto(r, s) { this.room = r; this.spot = s; }, doing: () => 'idle' });
+  const studio = mkRoom('C0-0', 'studio', 'Studio 1'), library = mkRoom('C0-1', 'library', 'Library');
+  const a = mkAgent('0.0', 'Muse', studio), b = mkAgent('0.1', 'Zordon', studio);
+  const house = { agents: [a, b], rooms: new Map([['C0-0', studio], ['C0-1', library]]) };
+  const r = new Routine({
+    getHouse: () => house,
+    getHour: () => 10,
+    setHour: () => {},
+    getConnected: () => false,
+    getBudgetMicros: () => 0,
+  });
+  r.configure({ enabled: true, autoVisitor: true, autoMeeting: true });
+  r.running = true;
+  r.start = () => {}; // don't spin a timer
+  r.reset(house);
+  await r.tick();
+  assert.equal(calls.length, 0);
+  assert.ok(r.stateFor(a).bubble);
+  assert.ok(r.stateFor(b).bubble);
+  globalThis.fetch = realFetch;
+});
+
+test('normalizeRoutine accepts muteInitiated', () => {
+  assert.equal(normalizeRoutine({ muteInitiated: true }).muteInitiated, true);
+  assert.equal(DEFAULT_ROUTINE.muteInitiated, false);
+});
+
+test('Zordon routine targets library, meeting and conservatory by phase', async () => {
+  const mkRoom = (id, type, label) => ({ label, slot: { id, type }, spots: [{ x: 0, y: 0, z: 0, face: 0, busy: null }], social: type !== 'studio' });
+  const rooms = ['studio','library','meeting','conservatory','dining','kitchen','workshop','music'].map((t,i)=>mkRoom(`C0-${i}`, t, t[0].toUpperCase()+t.slice(1)));
+  const home = rooms[0];
+  const z = { data: { id: '9.0', name: 'Zordon', role: 'You are Zordon, a floating head in an energy tube.', provider: 'openai', model: 'm' }, room: home, home, busy: 0, state: 'idle', dwell: 10, goto(r, s) { this.room = r; this.spot = s; }, doing: () => 'idle' };
+  const house = { agents: [z], rooms: new Map(rooms.map(r=>[r.slot.id, r])) };
+  let h = 7;
+  const r = new Routine({ getHouse: () => house, getHour: () => h, setHour: () => {}, getConnected: () => false, getBudgetMicros: () => 0 });
+  r.running = true; r.reset(house);
+  await r.tick(); // morning
+  assert.equal(r.stateFor(z).targetType, 'library');
+  h = 17.5; await r.tick(); // meeting slot
+  assert.equal(r.stateFor(z).targetType, 'meeting');
+  h = 20; await r.tick(); // evening
+  assert.equal(r.stateFor(z).targetType, 'conservatory');
+  h = 2; await r.tick(); // night
+  assert.equal(r.stateFor(z).targetType, 'studio');
 });

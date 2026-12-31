@@ -96,7 +96,7 @@ cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch' || e.but
 cv.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; });
 
 /* ---------- selection card ---------- */
-function select(s, quiet) { sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) focusRoom(s.room || s.agent.room); } }
+function select(s, quiet) { if (s) routine?.markVisitorInteracted?.(); sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) focusRoom(s.room || s.agent.room); } }
 const roomList = () => [...house.rooms.values()].filter(r => r.slot.type !== 'stairs' || r.slot.floor === 0);
 function step(n) { const L = roomList(), cur = sel?.room || sel?.agent?.room, i = L.indexOf(cur); if (L.length) select({ room: L[(i + n + L.length) % L.length] }); }
 function dot(p) { return `<i class="dot" style="background:${hex(PROVIDERS[p].color)}"></i>`; }
@@ -237,6 +237,7 @@ function withJournalContext(agent, messages) {
 }
 
 async function talk(a, text) {
+  routine?.markVisitorInteracted?.();
   if (!(await ensureRoleAck(a))) return { error: 'Roles were not confirmed.' };
   if (a.busy) return { error: 'Still answering. Press Stop first.' };
   if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
@@ -550,6 +551,7 @@ function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1
 $('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
 $('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
 $('autonomy').onclick = toggleAutonomy;
+$('muteInitiated').onclick = toggleMuteInitiated;
 $('tourSkip').onclick = () => { cancelTour(); select(null); overview(false, .8); };
 $('meet').onclick = () => { cancelTour(); openMeeting(); };
 $('meetForm').onsubmit = e => { e.preventDefault(); startMeeting(); };
@@ -575,6 +577,7 @@ function syncRoutine() {
       onBubble: (agent, text) => { agent.routineBubble = text; if (sel?.agent === agent) paintCard(); },
       onJournal: () => { /* persisted in routine.js */ },
       onNotice: n => { if (n?.text) toast(n.text); },
+      onMeetingSlot: () => { if (!$('meeting').open) openMeeting(); toast('Meeting hour has started. The cost estimate is shown before you start.'); },
     });
   }
   const rcfg = normalizeRoutine(cfg?.routine || {});
@@ -582,12 +585,22 @@ function syncRoutine() {
   const saved = safeStore.get('phalanstere.autonomy');
   if (saved === '0') rcfg.enabled = false;
   if (saved === '1') rcfg.enabled = true;
+  const muted = safeStore.get('phalanstere.muteInitiated');
+  if (muted !== null) rcfg.muteInitiated = muted === '1';
   // if no connection, keep simulation on but LLM events will never fire (connected check). Respect explicit enabled flag.
   routine.configure(rcfg);
   routine.reset(house);
   if (routine.cfg.enabled) routine.start(); else routine.stop();
   paintAutonomy();
   paintStats();
+}
+function toggleMuteInitiated() {
+  if (!routine) return;
+  const muted = !routine.cfg.muteInitiated;
+  routine.configure({ muteInitiated: muted });
+  safeStore.set('phalanstere.muteInitiated', muted ? '1' : '0');
+  paintAutonomy();
+  toast(muted ? 'Resident-initiated messages muted.' : 'Resident-initiated messages unmuted (within budget and quiet hours).');
 }
 function paintAutonomy() {
   const b = $('autonomy');
@@ -596,6 +609,8 @@ function paintAutonomy() {
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
   b.textContent = on ? 'Autonomy: on' : 'Autonomy: off';
   b.title = on ? 'Residents follow a daily routine (simulation). LLM events only when connected and within budget.' : 'Routine paused; residents idle unless you chat.';
+  const m = $('muteInitiated');
+  if (m) { m.setAttribute('aria-pressed', routine?.cfg?.muteInitiated ? 'true' : 'false'); m.textContent = routine?.cfg?.muteInitiated ? 'Pings: muted' : 'Mute pings'; }
 }
 function toggleAutonomy() {
   if (!routine) return;

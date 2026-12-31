@@ -1,6 +1,6 @@
 // Autonomous resident routines: simulation first, LLM last.
 // Budget/rate-limit constants are grouped in DEFAULT_ROUTINE so they are easy to tune.
-import { ask, route, estimateCall } from './lines.js';
+import { ask, route, estimateCall, lines } from './lines.js';
 
 export const DEFAULT_ROUTINE = {
   enabled: true,            // master switch (UI can override; also forced off when no line is connected)
@@ -13,6 +13,7 @@ export const DEFAULT_ROUTINE = {
   maxCallsPerDay: 6,        // per-resident LLM call cap per house day
   autoMeeting: false,       // scheduled meeting slot may auto-start a meeting (costly); default off
   autoVisitor: false,       // residents may address visitor unprompted (rate-limited); default off
+  muteInitiated: false,     // visitor mute for resident-initiated messages
 };
 
 const PHASES = [
@@ -211,7 +212,7 @@ function bubbleFor(agent, state, phase, room) {
 }
 
 export class Routine {
-  constructor({ getHouse, getHour, setHour, getConnected, onBubble, onJournal, onNotice, getBudgetMicros }) {
+  constructor({ getHouse, getHour, setHour, getConnected, onBubble, onJournal, onNotice, onMeetingSlot, getBudgetMicros }) {
     this.getHouse = getHouse;
     this.getHour = getHour;
     this.setHour = setHour; // optional; routine can advance house clock
@@ -219,6 +220,7 @@ export class Routine {
     this.onBubble = onBubble || (() => {});
     this.onJournal = onJournal || (() => {});
     this.onNotice = onNotice || (() => {});
+    this.onMeetingSlot = onMeetingSlot || null;
     this.getBudgetMicros = getBudgetMicros || (() => 0); // spent micros from lines.js
     this.cfg = { ...DEFAULT_ROUTINE };
     this.timer = null;
@@ -239,7 +241,7 @@ export class Routine {
     n.maxCallsPerDay = clamp(+n.maxCallsPerDay || 0, 0, 500);
     n.quietStart = clamp(+n.quietStart || 0, 0, 24);
     n.quietEnd = clamp(+n.quietEnd || 0, 0, 24);
-    n.enabled = !!n.enabled; n.autoMeeting = !!n.autoMeeting; n.autoVisitor = !!n.autoVisitor;
+    n.enabled = !!n.enabled; n.autoMeeting = !!n.autoMeeting; n.autoVisitor = !!n.autoVisitor; n.muteInitiated = !!n.muteInitiated;
     this.cfg = n;
     return this.cfg;
   }
@@ -253,6 +255,10 @@ export class Routine {
     this.states.clear();
     (house?.agents || []).forEach(a => this.stateFor(a));
     this.lastPhase = null;
+    this._seen = new Set();
+    this._visitorGreeted = false;
+    this._visitorInteracted = false;
+    this._meetingPrompted = false;
   }
 
   start() { this.stop(); this.running = true; this.timer = setInterval(() => this.tick().catch(() => {}), this.cfg.tickMs); }
@@ -359,29 +365,108 @@ export class Routine {
   async maybeThresholdEvents(house, phase, now) {
     // Budget guard: no LLM when house budget is spent.
     if (this.budgetRemaining() <= 0) return;
-    // (a) resident collision: two sociable residents in same social room -> short template/note only for now.
-    // To avoid runaway cost, we do NOT auto-call LLM here by default. We record an intention bubble.
-    // (d) end-of-day LLM journal is possible only if explicitly desired; template already written.
-    // (c) unprompted visitor address: disabled unless autoVisitor enabled.
-    if (this.cfg.autoVisitor) {
-      const candidate = house.agents.find(a => !a.busy && route(a.data).ok && this.stateFor(a).sociability > 0.8);
-      if (candidate) {
-        const st = this.stateFor(candidate);
+
+    // (a) Resident collision: two sociable, idle residents in same social room -> short exchange (2 calls max).
+    const socialRooms = [...house.rooms.values()].filter(r => ['dining','kitchen','breakroom','library','conservatory','music','meeting','workshop'].includes(r.slot.type));
+    for (const room of socialRooms) {
+      if (this.budgetRemaining() <= 0) return;
+      const here = house.agents.filter(a => a.room === room && !a.busy && a.state !== 'walk');
+      if (here.length < 2) continue;
+      const pair = here.filter(a => this.stateFor(a).sociability > 0.55 && route(a.data).ok).slice(0, 2);
+      if (pair.length < 2) continue;
+      const [a, b] = pair;
+      const sa = this.stateFor(a), sb = this.stateFor(b);
+      const ga = canSpend(sa, this.cfg, now), gb = canSpend(sb, this.cfg, now);
+      if (!ga.ok || !gb.ok) continue;
+      // avoid repeating same pair too often
+      const pairKey = [a.data.id,b.data.id].sort().join('|');
+      const k = `pair:${pairKey}:${Math.floor((this.getHour?.()??0))}`;
+      if (this._seen?.has(k)) continue;
+      this._seen = this._seen || new Set(); this._seen.add(k);
+      await this.runExchange(a, b, room, phase);
+      return; // one event per tick
+    }
+
+    // (c) Unprompted visitor address: at most once per visit, only if enabled and visitor interacted.
+    if (this.cfg.autoVisitor && !this.cfg.muteInitiated && !this._visitorGreeted && this._visitorInteracted) {
+      const candidates = house.agents.filter(a => !a.busy && route(a.data).ok).sort((x,y)=>this.stateFor(y).sociability-this.stateFor(x).sociability);
+      const cand = candidates[0];
+      if (cand) {
+        const st = this.stateFor(cand);
         const gate = canSpend(st, this.cfg, now);
-        if (gate.ok) {
-          // Mark as a potential event; actual message delivery is left to UI hook to avoid spam.
-          this.onNotice({ type: 'visitor', agent: candidate, text: `${candidate.data.name} looks like they want to say something.` });
+        if (gate.ok && this.budgetRemaining() > 0) {
+          await this.runVisitorGreeting(cand, phase);
+          return;
         }
       }
     }
-    // (b) scheduled meeting: only when enabled and in meeting phase.
-    if (this.cfg.autoMeeting && phase.name === 'meeting') {
-      this.onNotice({ type: 'meeting-slot', text: 'Meeting hour has started.' });
+
+    // (b) Scheduled meeting slot: only when enabled and in meeting phase. Delegate to UI hook (UI shows estimate).
+    if (this.cfg.autoMeeting && phase.name === 'meeting' && !this._meetingPrompted) {
+      this._meetingPrompted = true;
+      // Let the UI open the meeting dialog so its cost estimate is shown before starting.
+      if (this.onMeetingSlot) {
+        this.onMeetingSlot();
+      } else {
+        this.onNotice({ type: 'meeting-slot', text: 'Meeting hour has started. Open Meeting to start a budgeted meeting (estimate shown before start).' });
+      }
+    }
+  }
+
+  markVisitorInteracted() { this._visitorInteracted = true; }
+
+  async runExchange(a, b, room, phase) {
+    if (this.budgetRemaining() <= 0) return;
+    const sa = this.stateFor(a), sb = this.stateFor(b);
+    // Estimate conservatively (2 short calls)
+    const estA = estimateCall(a, [{ role:'user', content: 'Say one short line.' }], 80);
+    const estB = estimateCall(b, [{ role:'user', content: 'Reply one short line.' }], 80);
+    const need = (estA.micros || 0) + (estB.micros || 0);
+    if (need > this.budgetRemaining()) return;
+    if (!canSpend(sa, this.cfg).ok || !canSpend(sb, this.cfg).ok) return;
+    try {
+      noteSpend(sa); noteSpend(sb);
+      const promptA = `You are ${a.data.name} in the ${room.label}. ${b.data.name} is here. In one short sentence (max 25 words), say something in character that fits the ${phase.name} phase. No preamble.`;
+      const r1 = await ask(a, [{ role: 'user', content: promptA }], () => {}, undefined);
+      const lineA = (r1.text || '').trim();
+      if (!lineA || this.budgetRemaining() <= 0 || !canSpend(sb, this.cfg, Date.now()).ok) return;
+      const promptB = `You are ${b.data.name} in the ${room.label}. ${a.data.name} just said: "${lineA}". Reply in one short sentence (max 25 words), in character. No preamble.`;
+      const r2 = await ask(b, [{ role: 'user', content: promptB }], () => {}, undefined);
+      const lineB = (r2.text || '').trim();
+      a.bubble = lineA; b.bubble = lineB;
+      a.messages.push({ role:'assistant', content: lineA });
+      b.messages.push({ role:'assistant', content: lineB });
+      this.onNotice({ type:'exchange', room: room.label, text: `${a.data.name} ↔ ${b.data.name} (${room.label}): exchanged a word (estimated about ${formatMicros(need)}).` });
+    } catch {
+      // budget/line errors are handled by lines.js; simulation continues
+    }
+  }
+
+  async runVisitorGreeting(agent, phase) {
+    if (this.budgetRemaining() <= 0) return;
+    const st = this.stateFor(agent);
+    if (!canSpend(st, this.cfg).ok) return;
+    const est = estimateCall(agent, [{ role:'user', content: 'Greet the visitor.' }], 80);
+    if ((est.micros || 0) > this.budgetRemaining()) return;
+    try {
+      noteSpend(st);
+      const prompt = `You are ${agent.data.name}. The visitor has been quietly watching the house during the ${phase.name} phase. In one short sentence (max 25 words), address the visitor with a greeting or one genuine question. In character. No preamble.`;
+      const r = await ask(agent, [{ role:'user', content: prompt }], () => {}, undefined);
+      const line = (r.text || '').trim();
+      if (!line) return;
+      this._visitorGreeted = true;
+      agent.bubble = line;
+      agent.messages.push({ role:'assistant', content: line });
+      this.onNotice({ type:'visitor-greeting', agent, text: `${agent.data.name}: ${line} (estimated about ${formatMicros(est.micros || 0)}).` });
+    } catch {
+      // ignore; simulation continues
     }
   }
 }
 
 function nextHour(hour, minutes) { return (((hour + minutes / 60) % 24) + 24) % 24; }
+
+export { canSpend, noteSpend };
 
 export function normalizeRoutine(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -396,5 +481,8 @@ export function normalizeRoutine(raw) {
   if (Number.isFinite(+r.maxCallsPerDay)) out.maxCallsPerDay = clamp(+r.maxCallsPerDay, 0, 500);
   if (typeof r.autoMeeting === 'boolean') out.autoMeeting = r.autoMeeting;
   if (typeof r.autoVisitor === 'boolean') out.autoVisitor = r.autoVisitor;
+  if (typeof r.muteInitiated === 'boolean') out.muteInitiated = r.muteInitiated;
   return out;
 }
+
+function formatMicros(m) { return '$' + (m / 1000000).toFixed(3); }
