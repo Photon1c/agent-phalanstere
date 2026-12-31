@@ -3,6 +3,7 @@
 
 export const BUTTONS = {
   connect: { label: 'Connect OpenRouter', action: 'connect', account: 'openrouter' },
+  connectMeta: { label: 'Connect Meta', action: 'connect-meta', account: 'meta' },
   signin: { label: 'Sign in', action: 'signin' },
   open: { label: 'Open account', action: 'open' },
   reconnect: { label: 'Reconnect', action: 'reconnect' },
@@ -22,8 +23,13 @@ export function resetTimeLabel(resetAt, now = new Date()) {
 export const MESSAGES = {
   not_connected: {
     status: 0,
-    text: () => 'Residents need a connected account to reply. Exploring the house is free.',
+    text: () => 'Residents need a connected account to reply. Connect Meta for Muse/Zordon or OpenRouter for the rest. Exploring the house is free.',
     button: BUTTONS.connect,
+  },
+  meta_not_connected: {
+    status: 0,
+    text: () => 'This resident needs a Meta account. Paste your Meta API key under Configure → Accounts.',
+    button: BUTTONS.connectMeta,
   },
   login_required: {
     status: 401,

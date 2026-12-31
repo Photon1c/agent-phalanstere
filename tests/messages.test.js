@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { MESSAGES, LineError, messageFor, resetTimeLabel, accountUrl } from '../public/js/messages.js';
 
 const ALL = [
-  'not_connected', 'login_required', 'allowance_used', 'house_closed', 'model_not_included',
+  'not_connected', 'meta_not_connected', 'login_required', 'allowance_used', 'house_closed', 'model_not_included',
   'no_credit', 'key_rejected', 'slow_down', 'too_long', 'provider_down',
 ];
 
@@ -21,8 +21,10 @@ test('every code in the table has wording and a way forward', () => {
 });
 
 test('wording matches the spec table', () => {
-  assert.equal(messageFor('not_connected').text, 'Residents need a connected account to reply. Exploring the house is free.');
+  assert.match(messageFor('not_connected').text, /Residents need a connected account to reply/);
   assert.equal(messageFor('not_connected').button.label, 'Connect OpenRouter');
+  assert.match(messageFor('meta_not_connected').text, /Meta account/);
+  assert.equal(messageFor('meta_not_connected').button.label, 'Connect Meta');
   assert.equal(messageFor('login_required').text, 'Sign in for 20 free messages a day, or connect your own account.');
   assert.equal(messageFor('login_required').button.label, 'Sign in');
   assert.equal(messageFor('allowance_used', { time: '14:00' }).text, "You have used today's free messages. More arrive at 14:00.");

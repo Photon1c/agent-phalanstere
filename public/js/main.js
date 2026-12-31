@@ -287,7 +287,7 @@ function paintAsk() {
   if (on.length && reasons.length) txt = `Open lines: ${on.length} resident${on.length > 1 ? 's' : ''} will answer. ${txt}`;
   box.textContent = txt;
   if (!lines.relay && reasons.some(t => t === messageFor('not_connected').text)) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Connect OpenRouter'; b.dataset.line = 'connect'; b.style.marginLeft = '8px'; b.style.minHeight = '36px'; b.style.padding = '4px 12px';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = (reasons.some(r => /Meta/.test(r)) ? 'Connect Meta' : 'Connect OpenRouter'); b.dataset.line = (reasons.some(r => /Meta/.test(r)) ? 'connect-meta' : 'connect'); b.style.marginLeft = '8px'; b.style.minHeight = '36px'; b.style.padding = '4px 12px';
     box.append(' ', b); wireLineButtons(box);
   }
 }
@@ -339,7 +339,7 @@ function paintMeet() {
   who.innerHTML = open.length ? open.map(a => {
     const on = meetSel.has(a.data.id), full = !on && meetSel.size >= 3, dis = full || meeting.running;
     return `<label><input type="checkbox" value="${esc(a.data.id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><span>${dot(a.data.provider)}<b>${esc(a.data.name)}</b> <small>${esc(a.data.model)}${a.busy && !meeting.running ? ' · busy' : ''}</small></span></label>`;
-  }).join('') : '<p class="sub">No resident has an open line yet. Connect OpenRouter or start the local relay first.</p>';
+  }).join('') : '<p class="sub">No resident has an open line yet. Connect Meta (for Muse/Zordon) or OpenRouter (for the rest), or start the local relay.</p>';
   if (!meeting.running) who.querySelectorAll('input').forEach(cb => cb.onchange = () => { if (cb.checked) meetSel.add(cb.value); else meetSel.delete(cb.value); paintMeet(); });
   const chosen = open.filter(a => meetSel.has(a.data.id)), q = $('meetText').value.trim();
   const est = chosen.length === 3 ? meetingEstimate(chosen, q || 'question') : null;

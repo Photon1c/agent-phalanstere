@@ -238,7 +238,11 @@ function relayProviderFor(d) {
   return d.via === 'opencode' && relayReady('opencode') ? 'opencode' : d.provider;
 }
 
-function notConnected() {
+function notConnected(provider) {
+  if (provider === 'meta') {
+    const m = messageFor('meta_not_connected');
+    return { ok: false, code: 'meta_not_connected', text: m.text, button: m.button, provider: 'Meta' };
+  }
   const m = messageFor('not_connected');
   return { ok: false, code: 'not_connected', text: m.text, button: m.button };
 }
@@ -297,7 +301,7 @@ export function route(p) {
       return { ok: true, via: 'account', account: 'opencode', model: d.model, text: `Connected through your OpenCode account (${d.model})` };
     }
   }
-  return notConnected();
+  return notConnected(provider);
 }
 
 async function ensureOpenRouterModels() {
