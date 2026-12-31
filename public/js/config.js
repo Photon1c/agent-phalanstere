@@ -32,6 +32,7 @@ export const PRESETS = [
       { name: 'Gemini', provider: 'google', model: 'gemini-3.8-flash', count: 2, role: 'Reads long documents and summarises.' },
       { name: 'Nemo', provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', count: 1, role: 'Works on simulations and numerics.' },
       { name: 'Woolly', provider: 'ollama', model: 'llama3.2', count: 2, role: 'Handles private notes that stay on this machine.' },
+      { name: 'Muse', provider: 'openai', model: 'gpt-6.2-sol', count: 1, role: 'Writes drafts, rewrites, and finds the right tone.' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },

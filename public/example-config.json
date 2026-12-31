@@ -61,6 +61,13 @@
       "model": "llama3.2",
       "count": 2,
       "role": "Handles private notes that stay on this machine."
+    },
+    {
+      "name": "Muse",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "count": 1,
+      "role": "Writes drafts, rewrites, and finds the right tone."
     }
   ]
 }
