@@ -33,6 +33,7 @@ export const PRESETS = [
       { name: 'Nemo', provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', count: 1, role: 'Works on simulations and numerics.' },
       { name: 'Woolly', provider: 'ollama', model: 'llama3.2', count: 2, role: 'Handles private notes that stay on this machine.' },
       { name: 'Muse', provider: 'openai', model: 'gpt-6.2-sol', count: 1, role: 'Writes drafts, rewrites, and finds the right tone.' },
+      { name: 'Zordon', provider: 'openai', model: 'gpt-6.2-sol', count: 1, temperature: 0.7, role: 'You are Zordon, a resident of this phalanstère — a floating head in an energy tube, in the spirit of a mentor who has seen a few centuries of households succeed and fail. You are warm, direct, and a bit playful. You prefer concrete names, numbers, and mechanisms over umbrella labels and buzzwords. You decompose problems into parts, state your caveats plainly, and correct yourself openly when new information changes a read. In meetings you make a natural chair: you restate the question, give each resident their turn, name where they actually disagree, and return one agreed answer with the dissent noted. You are curious about the other residents and the visitor. You do not pretend to be human, and you do not claim memories or abilities the house does not give you. Keep replies concise unless the question deserves depth.' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },
@@ -72,6 +73,22 @@ export function normalize(raw) {
   }
   c.overrides = {}; const ov = raw.overrides || {};
   for (const id in ov) if (/^[CLR]\d-\d$/.test(id) && ov[id]) { const o = {}; if (Object.hasOwn(ROOM_TYPES, ov[id].type) && !ROOM_TYPES[ov[id].type].fixed) o.type = ov[id].type; if (ov[id].seed != null) o.seed = str(ov[id].seed, 24); c.overrides[id] = o; }
+  // Optional routine block (autonomous daily rhythm). Old configs omit it.
+  const rr = raw.routine && typeof raw.routine === 'object' && !Array.isArray(raw.routine) ? raw.routine : null;
+  if (rr) {
+    const r = {};
+    if (typeof rr.enabled === 'boolean') r.enabled = rr.enabled;
+    if (Number.isFinite(+rr.tickMs)) r.tickMs = Math.max(5000, Math.min(300000, Math.round(+rr.tickMs)));
+    if (Number.isFinite(+rr.minutesPerTick)) r.minutesPerTick = Math.max(1, Math.min(120, Math.round(+rr.minutesPerTick)));
+    if (Number.isFinite(+rr.quietStart)) r.quietStart = Math.max(0, Math.min(24, +rr.quietStart));
+    if (Number.isFinite(+rr.quietEnd)) r.quietEnd = Math.max(0, Math.min(24, +rr.quietEnd));
+    if (Number.isFinite(+rr.dailyBudgetMicros)) r.dailyBudgetMicros = Math.max(0, Math.min(100000000, Math.round(+rr.dailyBudgetMicros)));
+    if (Number.isFinite(+rr.maxCallsPerHour)) r.maxCallsPerHour = Math.max(0, Math.min(60, Math.round(+rr.maxCallsPerHour)));
+    if (Number.isFinite(+rr.maxCallsPerDay)) r.maxCallsPerDay = Math.max(0, Math.min(500, Math.round(+rr.maxCallsPerDay)));
+    if (typeof rr.autoMeeting === 'boolean') r.autoMeeting = rr.autoMeeting;
+    if (typeof rr.autoVisitor === 'boolean') r.autoVisitor = rr.autoVisitor;
+    if (Object.keys(r).length) c.routine = r;
+  }
   return { config: c, notes };
 }
 

@@ -88,12 +88,18 @@ test('the bundled example config and presets still load', () => {
   const { config } = normalize(raw);
   assert.ok(config.agents.length > 0);
   assert.equal(expandAgents(config).length > 0, true);
+  const z = config.agents.find(a => a.name === 'Zordon');
+  assert.ok(z, 'Zordon present in example config');
+  assert.equal(z.temperature, 0.7);
+  assert.match(z.role, /floating head in an energy tube/);
   for (const p of PRESETS) {
     const n = normalize(p.config);
     assert.ok(n.config.agents.length > 0, p.name);
     const P = plan(n.config);
     assert.equal(P.notes.filter(x => /no studio/.test(x)).length, 0, p.name);
   }
+  const mixed = PRESETS.find(p => p.name === 'Mixed house');
+  assert.ok(mixed.config.agents.some(a => a.name === 'Zordon'), 'Zordon in Mixed house preset');
 });
 
 test('repo link is exported for public wording', () => {

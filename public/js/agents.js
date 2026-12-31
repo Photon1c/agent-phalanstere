@@ -34,6 +34,7 @@ export class Agent {
     this.legs = [-1, 1].map(s => { const g = new THREE.Group(); g.position.set(s * .11, .26, 0); g.add(M(P.leg.s, mat)); this.root.add(g); return g; });
     this.arms = [-1, 1].map(s => { const g = new THREE.Group(); g.position.set(s * (P.m.hip + .13), .34, .02); g.rotation.z = s * .22; g.add(M(P.arm.s, mat)); this.body.add(g); return g; });
     const sh = new THREE.Mesh(new THREE.PlaneGeometry(.8, .8).rotateX(-PI / 2), blobMat); sh.position.y = .02; sh.renderOrder = 2; this.root.add(sh); this.shadow = sh; this.root.add(this.body); this.root.scale.setScalar(1.12);
+    if (this.variant === 'zordon') this.addZordonTube();
     this.path = []; this.room = home; this.state = 'idle'; this.dwell = this.rng.range(1, 14); this.phase = this.rng.range(0, 9); this.lane = this.rng.range(-.28, .28); this.speed = this.rng.range(1.25, 1.75); this.messages = []; this.busy = 0;
     this.spot = null; const d = home.spots.find(s => s.kind === 'desk' && !s.busy) || home.spots.find(s => !s.busy); this.take(d); this.snap();
   }
@@ -57,6 +58,31 @@ export class Agent {
     p.push(this.local(room, spot.x, spot.y, spot.z)); this.take(spot); this.room = room; this.path = p; this.state = 'walk';
   }
   toDesk() { const s = this.home.spots.find(s => s.kind === 'desk' && (!s.busy || s.busy === this)); if (!s) return; if (this.state === 'walk') { if (this.room === this.home && this.spot === s) return; this.finish = { room: this.home, spot: s }; } else if (this.spot !== s) this.goto(this.home, s); }
+  addZordonTube() {
+    // Fallback-safe visual: deep-blue glowing tube/column + hover accent (no scene-graph fork).
+    const g = new THREE.Group();
+    const tubeMat = new THREE.MeshPhysicalMaterial({ color: 0x7fd7ff, transparent: true, opacity: 0.18, roughness: 0.1, metalness: 0.0, transmission: 0.0 });
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(.34, .38, 1.55, 20, 1, true), tubeMat);
+    tube.position.y = 0.92; g.add(tube);
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0x1b6ea8, emissive: 0x2ecbff, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.6 });
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(.36, .025, 10, 28), ringMat); ring1.rotation.x = Math.PI/2; ring1.position.y = 0.18; g.add(ring1);
+    const ring2 = ring1.clone(); ring2.position.y = 1.65; g.add(ring2);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(.08, .12, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0x163a5a, emissive: 0x1a8cff, emissiveIntensity: 0.35, roughness: 0.4, metalness: 0.5 }));
+    pillar.position.y = 0.75; g.add(pillar);
+    // circuit trace / eyepiece accent
+    const trace = new THREE.Mesh(new THREE.BoxGeometry(.42, .03, .02), new THREE.MeshBasicMaterial({ color: 0x5fe2ff }));
+    trace.position.set(0, 1.02, .22); g.add(trace);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(.22, .07, .02), new THREE.MeshBasicMaterial({ color: 0x9ff6ff }));
+    eye.position.set(0, 0.96, .23); g.add(eye);
+    g.userData.zordon = true;
+    this.zordonFx = g;
+    this.root.add(g);
+    // hover cue: lift body slightly and hide legs visually by tucking
+    this.body.position.y = 0.62;
+    this.legs.forEach(l => { l.scale.set(.001,.001,.001); l.visible = false; });
+    this.arms.forEach(a => { a.rotation.z *= 0.5; a.position.y = 0.42; });
+  }
+
   next() {
     const r = this.rng, own = this.home.spots.filter(s => !s.busy), W_ = { desk: 6, bench: 2.2, shelf: 1.4, sofa: 1, bed: .5 };
     if (r.chance(.5) || !this.world.social.length) { const list = own.filter(s => s !== this.spot); if (!list.length) return; let t = r() * list.reduce((s, q) => s + (W_[q.kind] || .5), 0); for (const s of list) if ((t -= W_[s.kind] || .5) <= 0) { this.dwell = r.range(s.kind === 'desk' ? 22 : 9, s.kind === 'desk' ? 55 : 24); return this.goto(this.home, s); } }

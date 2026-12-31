@@ -13,6 +13,7 @@ import {
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
+import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary } from './routine.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
 const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -31,6 +32,7 @@ let imported = false, roleAck = new Set(), editingMap = new Set();
 let touring = false, tourTimers = [], tourToken = 0;
 const meeting = { running: false, abort: null, participants: [] };
 let meetSel = null;
+let routine = null;
 $('repoLink').href = REPO_URL; $('aboutRepo').href = REPO_URL;
 
 const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W - .06, H - .24, D)), new THREE.LineBasicMaterial({ color: 0xff5a3c })); outline.visible = false; scene.add(outline);
@@ -119,7 +121,9 @@ function paintCard() {
     const gate = imported && d.role && !roleAck.has(roleKey(d)) ? '<p class="line">This role came with the house. It will be shown for confirmation before the first message is sent.</p>' : '';
     const last = lines.lastUsed[d.id];
     const lastLine = last ? `<p class="sub">Last reply: ${last.known ? formatUSD(last.micros) : 'price not reported'}${last.model ? ` on <b>${esc(last.model)}</b>` : ''}.</p>` : '';
-    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
+    const rstate = routine?.stateFor?.(a);
+    const routineLine = rstate ? `<p class="sub" id="routine">${esc(a.routineBubble || rstate.bubble || '')}</p>` : '';
+    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
       <div class="row2"><button id="goHome">See the studio</button><button id="editGroup">Edit resident</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
       <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div></form>${a.messages.length ? '<button id="wipe" class="plain">Clear this conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
@@ -224,13 +228,21 @@ function wireMapping(scope, d) {
 }
 
 /* ---------- talking ---------- */
+function withJournalContext(agent, messages) {
+  const st = routine?.stateFor?.(agent);
+  const summary = st ? journalSummary(st, 3) : '';
+  if (!summary) return messages;
+  // Inject as a clearly delimited system note at the front (kept out of visible log).
+  return [{ role: 'system', content: `Recent journal (private notes, last 3 days):\n${summary}\n---\nUse this only as context; do not mention it unless relevant.` }, ...messages];
+}
+
 async function talk(a, text) {
   if (!(await ensureRoleAck(a))) return { error: 'Roles were not confirmed.' };
   if (a.busy) return { error: 'Still answering. Press Stop first.' };
   if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
   a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.toDesk(); a.tag.classList.add('busy');
   paintLog(a); updateTalk(a); let out;
-  try { out = await ask(a, a.messages, t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; }
+  try { out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; }
   catch (e) {
     if (e?.name === 'AbortError') {
       if (a.partial) { a.messages.push({ role: 'assistant', content: a.partial }); a.bubble = a.partial; }
@@ -357,7 +369,8 @@ async function startMeeting() {
     if (signal.aborted) return { ok: false, aborted: true, text: '' };
     const p = el.querySelector('p'); a.busy++; a.tag.classList.add('busy'); let text = '';
     try {
-      const res = await ask(a, [{ role: 'user', content: prompt }], t => { text = t; p.textContent = t; }, signal);
+      const msgs = withJournalContext(a, [{ role: 'user', content: prompt }]);
+      const res = await ask(a, msgs, t => { text = t; p.textContent = t; }, signal);
       text = res.text || text; p.textContent = text || '(empty answer)'; return { ok: true, text };
     } catch (e) {
       if (e?.name === 'AbortError') { if (text) p.textContent = text; return { ok: false, aborted: true, text }; }
@@ -379,8 +392,10 @@ async function startMeeting() {
     const second = await Promise.all(chosen.map((a, i) => call(a, `${qline}\n\nFirst answers:\n${t1}\n\nYou are ${a.data.name}. Reply to the other two residents: say what you agree with, what you dispute, and what the group should conclude. Under 100 words.`, r2[i])));
     const fail2 = second.find(f => !f.ok); if (fail2) return stopWith(fail2.aborted ? 'Stopped.' : (fail2.error || 'A participant could not reply.'));
     const t2 = chosen.map((a, i) => `${a.data.name}: ${second[i].text}`).join('\n\n');
-    const chair = chosen[0], fel = add('final'); fel.innerHTML = `<h3>${dot(chair.data.provider)}${esc(chair.data.name)} <small>agreed answer</small></h3>`; const fp = document.createElement('p'); fp.textContent = 'Writing the summary…'; fel.append(fp);
-    const sum = await call(chair, `${qline}\n\nFirst answers:\n${t1}\n\nReplies:\n${t2}\n\nYou are ${chair.data.name}. Write the meeting's single agreed answer for the visitor in under 180 words. Say where the group disagreed if it matters.`, fel);
+    // Chair preference: Zordon chairs by default when present (upgrade-2).
+    const chairIndex = Math.max(0, chosen.findIndex(a => (a.data.name || '').toLowerCase() === 'zordon'));
+    const chair = chosen[chairIndex], fel = add('final'); fel.innerHTML = `<h3>${dot(chair.data.provider)}${esc(chair.data.name)} <small>chair · agreed answer</small></h3>`; const fp = document.createElement('p'); fp.textContent = 'Writing the summary…'; fel.append(fp);
+    const sum = await call(chair, `${qline}\n\nFirst answers:\n${t1}\n\nReplies:\n${t2}\n\nYou are ${chair.data.name}, chairing this meeting. Restate the question, give each resident their turn in brief, name where they actually disagree, and return one agreed answer for the visitor in under 180 words. Note the dissent explicitly if it matters.`, fel);
     if (!sum.ok) return stopWith(sum.aborted ? 'Stopped before a summary was written.' : (sum.error || 'The summary could not be written.'));
     for (const a of chosen) a.messages.push({ role: 'note', content: `Meeting on “${q}”:\n${sum.text}` });
     toast('The meeting ended with one agreed answer.');
@@ -534,6 +549,7 @@ $('savePreset').onsubmit = async e => { e.preventDefault(); const n = $('presetN
 function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
 $('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
 $('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
+$('autonomy').onclick = toggleAutonomy;
 $('tourSkip').onclick = () => { cancelTour(); select(null); overview(false, .8); };
 $('meet').onclick = () => { cancelTour(); openMeeting(); };
 $('meetForm').onsubmit = e => { e.preventDefault(); startMeeting(); };
@@ -543,7 +559,54 @@ $('meetClose').onclick = () => { if (!meeting.running) $('meeting').close(); };
 $('meeting').addEventListener('cancel', e => { if (meeting.running) e.preventDefault(); });
 $('aboutBtn').onclick = () => $('about').showModal(); $('aboutClose').onclick = () => $('about').close();
 let toastT; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 3500 + t.length * 45); }
-function paintStats() { const P = house.plan; $('stats').textContent = `${P.agents.length} resident${P.agents.length === 1 ? '' : 's'} in ${P.slots.length} rooms`; }
+function paintStats() { const P = house.plan; const phase = routine ? phaseForHour(hour).name : null; const auto = routine?.cfg?.enabled ? ` · routine ${phase || 'on'}` : ' · routine off'; $('stats').textContent = `${P.agents.length} resident${P.agents.length === 1 ? '' : 's'} in ${P.slots.length} rooms${auto}`; }
+
+function routineConnected() {
+  return !!(lines.relay || Object.values(lines.accounts || {}).some(a => a?.connected));
+}
+function syncRoutine() {
+  if (!routine) {
+    routine = new Routine({
+      getHouse: () => house,
+      getHour: () => hour,
+      setHour: h => { /* do not fight manual slider; only advance when autonomy is on */ if (routine?.cfg?.enabled) setHour(h); },
+      getConnected: routineConnected,
+      getBudgetMicros: () => lines.spendMicros || 0,
+      onBubble: (agent, text) => { agent.routineBubble = text; if (sel?.agent === agent) paintCard(); },
+      onJournal: () => { /* persisted in routine.js */ },
+      onNotice: n => { if (n?.text) toast(n.text); },
+    });
+  }
+  const rcfg = normalizeRoutine(cfg?.routine || {});
+  // Default autonomy ON only when a line/account is connected; otherwise pure simulation allowed but LLM events disabled by connect check.
+  const saved = safeStore.get('phalanstere.autonomy');
+  if (saved === '0') rcfg.enabled = false;
+  if (saved === '1') rcfg.enabled = true;
+  // if no connection, keep simulation on but LLM events will never fire (connected check). Respect explicit enabled flag.
+  routine.configure(rcfg);
+  routine.reset(house);
+  if (routine.cfg.enabled) routine.start(); else routine.stop();
+  paintAutonomy();
+  paintStats();
+}
+function paintAutonomy() {
+  const b = $('autonomy');
+  if (!b) return;
+  const on = !!routine?.cfg?.enabled;
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.textContent = on ? 'Autonomy: on' : 'Autonomy: off';
+  b.title = on ? 'Residents follow a daily routine (simulation). LLM events only when connected and within budget.' : 'Routine paused; residents idle unless you chat.';
+}
+function toggleAutonomy() {
+  if (!routine) return;
+  const on = !routine.cfg.enabled;
+  routine.configure({ enabled: on });
+  safeStore.set('phalanstere.autonomy', on ? '1' : '0');
+  if (on) routine.start(); else routine.stop();
+  paintAutonomy(); paintStats();
+  toast(on ? 'Autonomy on: residents follow a daily rhythm.' : 'Autonomy off: routine paused.');
+}
+
 addEventListener('keydown', e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') { cancelTour(); select(null); overview(); } else if (touring) return; else if (sel && e.key === 'ArrowRight') step(1); else if (sel && e.key === 'ArrowLeft') step(-1); });
 
 /* ---------- frame ---------- */
@@ -561,7 +624,7 @@ function frame(dt) {
   const J = jets.userData.at; if (J) { const p = jets.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const u = (time * .7 + i * .618) % 1, a = i * 2.4, v = .55 + (i % 5) * .13; p.setXYZ(i, J.x + Math.cos(a) * v * u * 1.7, J.y + u * 3.1 - u * u * 5.1, J.z + Math.sin(a) * v * u * 1.7); } p.needsUpdate = true; }
   placeTags(); renderer.render(scene, camera);
 }
-function loop() { requestAnimationFrame(loop); const dt = Math.min(.1, clk.getDelta()); if (self.__still) return; frame(dt); if (++frames > 40 && !house.drops.length) { slow = slow * .95 + dt * .05; if (slow > .036 && ratio > .7 && time - last > 4) { ratio = Math.max(.7, ratio * .8); renderer.setPixelRatio(ratio); resize(); last = time; } } if (sel?.agent && $('doing') && frames % 20 === 0) $('doing').textContent = sel.agent.doing(); if (sel?.room && $('here') && frames % 60 === 0) { const L = house.agents.filter(a => a.room === sel.room && a.state !== 'walk'), k = L.map(a => a.data.id).join(); if ($('here').dataset.k !== k) { $('here').dataset.k = k; $('here').innerHTML = L.map(agentRow).join('') || '<p class="sub">Nobody at the moment.</p>'; $('here').querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) })); } } }
+function loop() { requestAnimationFrame(loop); const dt = Math.min(.1, clk.getDelta()); if (self.__still) return; frame(dt); if (++frames > 40 && !house.drops.length) { slow = slow * .95 + dt * .05; if (slow > .036 && ratio > .7 && time - last > 4) { ratio = Math.max(.7, ratio * .8); renderer.setPixelRatio(ratio); resize(); last = time; } } if (sel?.agent && $('doing') && frames % 20 === 0) { $('doing').textContent = sel.agent.doing(); const rb=$('routine'); if (rb) { const st=routine?.stateFor?.(sel.agent); rb.textContent = sel.agent.routineBubble || st?.bubble || ''; } } if (sel?.room && $('here') && frames % 60 === 0) { const L = house.agents.filter(a => a.room === sel.room && a.state !== 'walk'), k = L.map(a => a.data.id).join(); if ($('here').dataset.k !== k) { $('here').dataset.k = k; $('here').innerHTML = L.map(agentRow).join('') || '<p class="sub">Nobody at the moment.</p>'; $('here').querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) })); } } }
 
 function onAccountChange() {
   paintSpend(); paintAccounts();
