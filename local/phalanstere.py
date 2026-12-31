@@ -375,6 +375,7 @@ def main():
     ap.add_argument("--port", type=int, default=8808)
     ap.add_argument("--max-tokens", type=int, default=8192, help="longest answer to allow, thinking included")
     args = ap.parse_args()
+    load_env(Path.home() / ".env")
     load_env(HERE / ".env")
     Handler.max_tokens = args.max_tokens
     Handler.hosts = {f"{h}:{args.port}" for h in ("localhost", "127.0.0.1")}
