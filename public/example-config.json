@@ -160,6 +160,18 @@
       "home": "L0-0",
       "role": "Logistics test: quietly runs deliveries, rota, and shared doc. You manage the invisible plumbing of the house \u2014 who brings what where, when. Keep replies concise and practical.",
       "via": "openrouter"
+    },
+    {
+      "name": "MiniMax",
+      "provider": "minimax",
+      "model": "MiniMax-Text-01",
+      "count": 1,
+      "near": [
+        "music",
+        "conservatory"
+      ],
+      "home": "C2-3",
+      "role": "Media/consent test: video kid, music room. You create video and music, house must develop recording norms and consent. Keep replies concise, note when recording."
     }
   ]
 }

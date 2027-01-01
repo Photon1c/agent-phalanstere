@@ -8,3 +8,4 @@ House todo:
 - Beam admitted per blackboard decision 005; routine day in progress; Clio tracking first-meeting participation.
 - GLM admitted per decision 006 revised; open-weights wing now DeepSeek, Qwen (Ollama/OpenRouter), Llama (OpenRouter meta-llama), Beam (Ollama free local + Reflection fallback), GLM (OpenRouter free/cheap). Clio tracking open-weights coherence.
 - Nova admitted per decision 007; logistics test — quietly runs deliveries/rota/shared doc, via OpenRouter cheap.
+- MiniMax admitted per decision 008; media/consent test — video kid, music room, house must develop recording norms.

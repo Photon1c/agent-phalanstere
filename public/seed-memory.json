@@ -62,5 +62,13 @@
     "text": "Decision: Add Nova as resident #14, after GLM #13. Studio L0-0 utility area, near utility/kitchen/servers. Reason: logistics test \u2014 quietly runs deliveries, rota, shared doc. Conditions: one day routine, caps equal, journal expected. Via OpenRouter amazon/nova-pro-v1 cheap, no direct AMAZON_API_KEY. Perplexity/Qwen/Kimi/Cohere/Mistral holds still.",
     "at": 1700000007000,
     "day": "2026-12-31"
+  },
+  {
+    "id": "decision-minimax-008",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked), Clio (recorded)",
+    "text": "Decision: Add MiniMax/Hailuo as resident #15, after Nova #14. Studio C2-3 music room adjacent, near music/conservatory. Reason: media/consent test \u2014 video kid, music room, house must develop recording norms and consent. Conditions: one day routine, caps equal, journal expected. Via OpenRouter MiniMax-Text-01 cheap.",
+    "at": 1700000008000,
+    "day": "2026-12-31"
   }
 ]
