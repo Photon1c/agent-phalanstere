@@ -1,0 +1,199 @@
+# Agent Phalanstère — Capitalization & Value Ledger
+
+**Project:** Agent Phalanstère (`github.com/Photon1c/agent-phalanstere`)
+**Stage:** v0.1 — multiagent house with autonomous routines, budgeted LLM escalation, governance and dual cost ledgers
+**Valuation basis:** Internal development/replacement-value model (same method as `capitalization-and-value-ledger.txt` for the Mouse project)
+**Last updated:** January 1, 2027
+**Purpose:** Track direct API cash expenditure (notably the ~$49 of Muse cost incurred through OpenCode), engineering replacement value, reusable IP, experimental knowledge, and value maturation over successive house milestones.
+
+> **Valuation note:** These figures represent internal replacement and development value, not a formal GAAP asset valuation, appraisal, or market valuation. Early IP values are intentionally discounted until the 16 residents demonstrate sustained autonomous rhythm. No API keys, account IDs, message text, or billing credentials appear in this ledger.
+
+---
+
+## A. Current Project Value Summary
+
+| Value Class | What It Measures | Current Estimate | Confidence |
+| --- | --- | ---: | --- |
+| **Verified Direct Cash / API Spend** | Metered Muse Spark calls through OpenCode attributable to this project | **$49.21** | High |
+| **Recurring Subscription Note** | Muse Code flat `$5/month`, separate from metered API spend | **$5/mo** (list rate) | Medium |
+| **Hardware / BOM Value** | None — pure software; GitHub Pages + local Ubuntu VPS | **$0** | High |
+| **Engineering Replacement Value** | Cost for a professional team to reproduce completed development work (98–162 hr @ $150/hr) | **$14,700–24,300** | Medium-High |
+| **Reusable IP / Know-How Value** | Software, architecture, governance protocol, ledger design, test methodology, integration lessons | **$9,000–24,000** | Medium |
+| **Conservative Integrated Project Value** | Combined estimate after overlap/uncertainty discount (~0.76–0.77×) | **~$18,000–37,000** | Medium |
+| **Speculative Commercial Value** | Product/platform value dependent on adoption and sustained autonomy | **Not assigned** | — |
+
+### Value Interpretation
+
+**Direct Cash Basis — $49.205662**
+
+Verified metered Muse Spark API cost recorded by OpenCode for Phalanstère work, spanning Dec 31, 2026 – Jan 1, 2027. The rate-based estimate using the documented Muse Spark rates ($1.25/M input, $0.15/M cached input, $4.25/M output+reasoning) is **$49.2057** — reconciling with the recorded **$49.205662** to within $0.0001. This is a known, auditable cash input, not an appraisal of the project.
+
+**Engineering Replacement Value — $14,700–24,300**
+
+Approximately 98–162 professional engineering hours at $150/hr to reproduce the current state from concept: 57 commits, 8,286 lines of JS/Python source plus 5,492 lines of browser JS, 30 docs, 9 numbered governance decisions, 91 JS tests, and 14 Python relay tests. AI-assisted execution compressed elapsed calendar time (Dec 28, 2026 – Jan 1, 2027) but does not reduce replacement effort.
+
+**Integrated Project / IP Value — ~$18,000–37,000**
+
+The running house plus reusable architecture, decision history, cost-control patterns, and negative (failure) knowledge. Lower confidence than the Mouse ledger because:
+- the 16 residents have not yet produced a multi-day autonomous journal history (intake is paused at 16 until rhythm is established);
+- no external visitor economy or sustained visitor-paid session has been validated;
+- Pixel Office 2D rhythm parity is still queued for testing on port 5173.
+
+The largest source of value is **not the $49.21 of model calls**. It is the reproducible, governed software architecture those calls helped produce.
+
+---
+
+## B. Direct Cash / API Spend Ledger
+
+Cash is attributed at the **OpenCode session level** (source: read-only `~/.local/share/opencode/opencode.db`), not invented per git commit.
+
+| Line Item | Basis | Amount | Status |
+| --- | --- | ---: | --- |
+| `Add muse agent to phalanstere` — `meta/muse-spark-1.1` (715 assistant calls) | Recorded/estimated OpenCode cost | $49.127169 | Incurred |
+| `Is this Zordon` — `meta/muse-spark-1.1` (13 assistant calls) | Recorded/estimated OpenCode cost | $0.078492 | Incurred |
+| **Total Phalanstère Muse API spend** | **728 assistant calls** | **$49.205662** | **Verified** |
+| Muse Code flat subscription | Stated `$5/month`; separate from metered API, not in OpenCode DB | $5/mo | Subscription note |
+| Resident calls (intro meeting + local tests) | ~$0.008 intro meeting; local Ollama/free routes $0 | ~$0.01 | Negligible |
+| Public-site visitor OpenRouter calls | Visitor pays via own browser key | $0 project cash | Not capitalized |
+| Builder free-model capacity (`opencode/big-pickle`, `deepseek-v4.1-flash-free`) | 1,297 calls in 30-day window, $0 billed | $0.00 | Non-cash compute |
+| Hardware / hosting BOM | GitHub Pages free tier; existing VPS | $0 | None |
+
+### Muse Spark $49.21 — Token & Rate Reconciliation
+
+| Component | Tokens | Rate | Estimated Cost | Share |
+| --- | ---: | ---: | ---: | ---: |
+| Uncached input | 4,693,642 | $1.25 / M | $5.8671 | 11.9% |
+| Cached input (`cache.read`) | 278,418,203 | $0.15 / M | $41.7627 | 84.9% |
+| Output + reasoning | 291,320 + 79,475 | $4.25 / M | $1.5759 | 3.2% |
+| **Total** | **~283.5M** | — | **$49.2057** | **100%** |
+
+- **Cache hit rate: 98.3%** (`278,418,203 / (278,418,203 + 4,693,642)`). The dominant cost line is cached context reuse across the long build session, not fresh uncached input; only $5.87 of the $49.21 was new uncached input.
+- **Attribution hygiene:** all-time `meta/muse-spark-1.1` spend in OpenCode is $49.456797. Two non-project lines are excluded: `$0.251135` from `Index.md update: fill missing docs files and dirs` and `$0.000000` from `Coordination membrane across pixelworld repos`. The remaining $49.205661 (rounding to $49.205662) is entirely Phalanstère.
+- **Basis:** recorded cost in OpenCode's `session_message` table; documented as an estimate unless the provider returns a billed amount. Reconciliation above indicates the estimate is reliable.
+
+### Cost Control Capital Associated With This Spend
+
+The $49.21 overrun of the initial local cap prompted a durable control asset rather than being treated as waste:
+- resident ledger vs builder/OpenCode ledger separation (never folded together);
+- 50/80/100% warnings, blackboard threshold alerts, hard-cap pause and visitor approval;
+- CSV export, dedupe by session ID, and read-only local relay ingestion (`/api/builder-usage`, `/api/builder-usage/detail`);
+- per-message drill-down (`local/opencode-usage.py` and dashboard hour filter) returning numeric aggregates only.
+
+This control layer is listed in Sections C and D as capitalized engineering/IP value.
+
+---
+
+# Agent Phalanstère Capitalization Ledger
+
+## C. Engineering & Development Capital
+
+| Work Package | Asset Created | Estimated Studio Effort | Replacement Value | Maturity |
+| --- | --- | ---: | ---: | --- |
+| Static Three.js house, rooms, furniture, sky, camera, JSON generator | Visual/structural platform | 12–20 hr | $1,800–3,000 | Demonstrated |
+| Share links, presets, tour, PNG snapshot, legacy-config normalization | Portability/UX layer | 6–10 hr | $900–1,500 | Demonstrated |
+| Local relay (`127.0.0.1:8808`), `~/.env` loading, host/origin/CSP checks, provider routing (Meta, DeepSeek, OpenRouter, Qwen, Ollama, Beam/Reflection, MiniMax, Copilot) | Secure execution & model-routing layer | 14–22 hr | $2,100–3,300 | Demonstrated |
+| Routine simulation, energy/sociability/focus state, Fourier day phases, room affinities, thought bubbles, quiet hours, mute, budget & call caps | Autonomous core | 10–18 hr | $1,500–2,700 | Implemented |
+| Blackboard, shared doc, per-resident journals, seeded memory, governance decisions 001–009 (16 residents), holds/waiting list | Governance & memory layer | 10–16 hr | $1,500–2,400 | Demonstrated |
+| Meetings, speaking token/queue, whisper side-channels, 4-way intro meeting log | Multiagent deliberation | 6–10 hr | $900–1,500 | Demonstrated |
+| Agent-card indicators, mood sparkline + CSV, daily rhythm chart, budget/call-cap bars, task progress, inline editing | Observability & inspection UI | 10–16 hr | $1,500–2,400 | Implemented |
+| Dual cost ledger, cost dashboard + terminal view, cap bars/alerts/approval, CSV export, read-only builder ingestion, per-message drill-down | Cost governance & audit layer | 12–20 hr | $1,800–3,000 | Demonstrated |
+| Test suite (91 JS + 14 Python, mock-only, privacy/origin checks), GitHub Pages CI, bug fixes | Reproducibility & regression safety | 8–14 hr | $1,200–2,100 | Demonstrated |
+| Documentation (30 files, 9 decisions, house-state report, cost-control spec/status, failure logs) | Transferable project documentation | 10–16 hr | $1,500–2,400 | Strong |
+| **Engineering Replacement Value** | | **98–162 hr** | **$14,700–24,300** | |
+
+---
+
+## D. IP & Knowledge Capital
+
+| IP Asset | Description | Evidence Level | Internal Value Range |
+| --- | --- | --- | ---: |
+| **Simulation-First Multiagent Architecture** | Tick scheduler, per-resident state, threshold-only LLM escalation, uniform caps, quiet hours | Implemented | $1,500–4,000 |
+| **Provider Routing & Key-Isolation Pattern** | Direct vs OpenRouter vs Ollama routes, browser `sessionStorage` keys, no guessed models, no keys in config/board/exports | Demonstrated | $1,500–3,500 |
+| **Governance / Blackboard Protocol** | Decision-before-admission, recorded author, equal caps, documented holds with release conditions (decisions 001–009) | Demonstrated | $1,000–3,000 |
+| **Dual-Ledger Cost-Control Architecture** | Resident vs builder separation, session dedupe, hard-cap approval, threshold alerts, drill-down with zero message text | Demonstrated | $1,500–4,000 |
+| **Agent Observability & Rhythm Modeling** | Energy/sociability/focus indicators, Fourier daily phases, mood-history sparkline/CSV, cap bars | Implemented | $1,000–2,500 |
+| **Meeting / Turn-Taking / Whisper Mechanism** | Speaking queue, side-channel privacy (unlogged), agreed-answer blackboard logging | Implemented | $500–1,500 |
+| **Cross-Surface Sync Adapter** | Pixel Office 2D roster/board sync, `examplePhalanstereRaw` ReferenceError fix | Partially demonstrated | $500–1,500 |
+| **Test & Reproducibility Asset** | 105 automated checks, no real provider/key calls, relay origin/host enforcement | Demonstrated | $500–1,500 |
+| **Integration Failure Knowledge** | DeepSeek journal confusion fix, Meta `api.meta.ai/v1/responses` endpoint, MiniMax `M4` vs deprecated `Text-01`, Qwen OpenRouter IDs, CSP/GUI-lock bugs, OpenCode CORS/permission limits | Accumulating | $1,000–2,500 |
+| **Total Early IP / Know-How Range** | | | **$9,000–24,000** |
+
+---
+
+## E. Capital Formation by Category
+
+| Capital Type | Examples | Current State |
+| --- | --- | --- |
+| **Financial / API Capital** | $49.205662 Muse Spark builder spend; $5/mo Muse Code subscription note | Incurred, audited |
+| **Software Capital** | Three.js house, local relay, provider accounts, routine loop, cost dashboard | Functional |
+| **Architectural Capital** | Simulation-first escalation, visitor-key isolation, dual ledger, session-deduped ingestion | Defined & implemented |
+| **Governance Capital** | 9 blackboard decisions, 16-resident charter, cap equality, waiting list with hold reasons | Strong |
+| **Experimental Capital** | Intro meeting (~$0.008), DeepSeek night-report diagnosis, provider/endpoint tests, cache-efficiency measurements | Accumulating |
+| **Operational Capital** | Daily/monthly caps, 50/80/100% alerts, hard-cap approval workflow, CSV archive exports | Functional |
+| **Documentation Capital** | README, 30 docs, cost-control spec/status, house-state report, failure logs | Strong |
+| **Tacit Capital** | Provider quirks, OpenCode DB schema and attribution hygiene, cache-aware prompting, Foucault/Ostrom design trade-offs | Accumulating |
+
+---
+
+## F. Milestone Value Ladder
+
+| Milestone | System State | Value Effect | Status |
+| --- | --- | --- | --- |
+| **M0 — Concept** | JSON-generated house for AI residents | Low | ✅ Achieved |
+| **M1 — Static House Online** | Three.js building, rooms, furniture, public GitHub Pages site | Achieved | ✅ Achieved |
+| **M2 — Accounts & Routing** | Visitor OpenRouter plus local direct/Ollama/OpenCode provider routes | Achieved | ✅ Achieved |
+| **M3 — Budgeted Autonomy** | Routine loop, threshold LLM events, caps, quiet hours, mute | Achieved | ✅ Achieved |
+| **M4 — Governance & Memory** | Blackboard decisions 001–009, 16 residents, journals, shared doc | Achieved | ✅ Achieved |
+| **M5 — Observability & Cost Control** | Rich agent cards, resident vs builder ledgers, $49.21 audited, drill-down, hard-cap gate | **Current inflection** | ✅ Achieved (Jan 1, 2027) |
+| **M6 — Sustained House Rhythm** | 16 residents generate multi-day journal history without continuous intervention | **Major valuation inflection**; intake resumes only after this | ⏳ Next |
+| **M7 — Cross-Surface Parity** | Pixel Office 2D rhythm test on port 5173 passes with synced roster/board | Moderate | 🔄 In Progress |
+| **M8 — Validated Visitor Economy** | Visitor-paid OpenRouter sessions, approval flow under real hard-cap pressure | Commercialization threshold | ⏳ Future |
+| **M9 — Reproducible Deployment** | Second instance constructed from docs with no operator tacit knowledge | **IP validation** | ⏳ Future |
+| **M10 — External Adoption** | Sustained external use or research/publication value | **Market value threshold** | ⏳ Future |
+
+---
+
+## G. Running Capitalization Log
+
+One row per meaningful value addition. Cash cost is shown at OpenCode session attribution, not split artificially among commits.
+
+| Date | Version | Work / Asset Added | Category | Cash Cost | Engineering Value Added | IP Value Added | Evidence / Artifact | Status |
+| --- | --- | --- | --- | ---: | ---: | ---: | --- | --- |
+| 2026-12-28 | v0.1 | Initial Three.js house, accounts, relay, tests, Pages workflow | Software / Platform | — | $3,000–4,500 | $1,000–2,500 | `5a78889`, `c4b99d0`, live Pages URL | Complete |
+| 2026-12-28 | v0.1 | Meta browser account, direct Muse/Zordon routing, routine simulation, Zordon chair, phase-3 budgeted events | Autonomy / Routing | — | $2,100–3,300 | $1,000–2,500 | `5de75de`, `6c9e6dc`, `51bc64e`, `6bcaecf` | Complete |
+| 2026-12-30 | v0.1 | Clio rename, 4-way intro meeting, blackboard, turn-taking, whisper, shared doc | Governance / Memory | ~$0.008 resident | $2,400–3,600 | $1,000–3,000 | `7b1afd0`, `f5a80f4`, `9ab0f65`, `docs/clio.md` | Complete |
+| 2026-12-30 | v0.1 | Decisions 001–009: DeepSeek #9 through Copilot #16; direct/OpenRouter/Ollama/Reflection/MiniMax provider fixes | Governance / Routing | — | $2,400–3,600 | $1,000–2,500 | `docs/decisions/001..009`, `5b82316`–`576d0d7` | Complete |
+| 2026-12-30 | v0.1 | Agent-card live indicators, mood sparkline + CSV, cap bars, daily rhythm chart, inline editing | Observability | — | $1,500–2,400 | $500–1,500 | `183058e`–`909050c` | Complete |
+| 2026-12-31 | v0.1 | Muse cost dashboard, ledger terminal, Muse Spark rates, `$5/mo` subscription note | Cost Governance | — | $900–1,500 | $500–1,500 | `82d3010`, `docs/cost-control.md` | Complete |
+| 2026-12-31 – 2027-01-01 | v0.1 | Builder usage ingestion, dedupe, 50/80/100% alerts, hard-cap pause/approval, CSV, `/api/builder-usage/detail`, `local/opencode-usage.py` | Cost Governance / Audit | **$49.205662** Muse API (728 calls; $49.127169 + $0.078492) | $1,800–3,000 | $1,500–4,000 | `2b6297e`, `232a683`, `59ddc80`, `docs/cost-control-status.md` | Complete |
+| 2027-01-01 | v0.1 | DeepSeek night-report fix (relevant board entries + role hint), `docs/deepseek-log.md` | Experimental / Memory | — | $450–900 | $500–1,000 | `2092d29`, `4b13339` | Complete |
+| 2027-01-01 | v0.1 | House-state report & waiting-list holds (Perplexity $17, Qwen $20, Kimi, Cohere, Mistral cheese spec) | Governance / Docs | — | $450–900 | $500–1,000 | `494f233`, `docs/openclaw-report.md` | Complete |
+| 2027-01-01 | v0.1 | Pixel Office 2D console-log note; `examplePhalanstereRaw` ReferenceError fix in `pixeloffice` repo | Cross-Surface | — | $300–750 | $500–1,500 | `4a325a7`, `pixeloffice` `060ed47` | In Progress |
+
+---
+
+## H. Core Valuation Principle
+
+**Project value ≠ token spend.**
+
+Agent Phalanstère accumulates value through:
+
+**static house → provider routing → budgeted simulation → governance & memory → observability & cost control → demonstrated house rhythm → transferable know-how**
+
+The **$49.205662 Muse cost through OpenCode** is the single largest verified cash expenditure to date, and it is capitalized here as direct development expenditure — not as an asset in itself. Its significance is twofold:
+1. it is an auditable cash input that produced 728 model-assisted build calls and the associated engineering/IP assets;
+2. it exposed the need for the dual-ledger cost-control layer, turning an overrun into a reusable governance asset (98.3% cache hit rate, hard-cap approval, per-message drill-down with no message text).
+
+At ~0.13–0.27% of the conservative integrated value range, token spend is a **cost basis input**, not the value driver. The strongest near-term valuation event will be **M6 (Sustained House Rhythm)**: 16 residents living multiple autonomous house days with journal history, governed decisions, and no continuous intervention. At that point the project crosses from a well-engineered simulation into a demonstrated autonomous multiagent institution.
+
+---
+
+### Internal Valuation Snapshot (January 1, 2027)
+
+- **Verified direct cash / API spend:** **$49.205662** ($49.21) — Muse Spark via OpenCode, 728 calls; Muse Code `$5/month` separate; hardware BOM `$0`
+- **Engineering replacement value:** **$14,700–24,300** (98–162 hr @ $150/hr)
+- **Early reusable IP / know-how:** **$9,000–24,000**
+- **Conservative integrated project value:** **~$18,000–37,000**
+- **Confidence:** Medium — strong auditability of cash and code, but rhythm, visitor economy and external adoption remain unproven.
+
+**Next major value gate:** M6 (Sustained House Rhythm), followed by M7 (Pixel Office 2D rhythm parity on port 5173). Intake remains paused at 16 residents until M6 is established.
