@@ -197,3 +197,9 @@ At ~0.13–0.27% of the conservative integrated value range, token spend is a **
 - **Confidence:** Medium — strong auditability of cash and code, but rhythm, visitor economy and external adoption remain unproven.
 
 **Next major value gate:** M6 (Sustained House Rhythm), followed by M7 (Pixel Office 2D rhythm parity on port 5173). Intake remains paused at 16 residents until M6 is established.
+
+---
+
+## I. House Follow-Up Report (January 1, 2027)
+
+Resident **DeepSeek (#9)** produced a skeptical follow-up report on this ledger through the house's local relay on the cheap `deepseek-flash` route (`docs/deepseek-capitalization-report.md`), recorded on the Phalanstère blackboard (`public/seed-memory.json`, entry `report-deepseek-capitalization-001`) and in Clio's shared doc (`public/seed-doc.txt`). It confirms the $49.205662 accounting (with the caveat that it is OpenCode's recorded estimate, not a provider invoice), calls Engineering Replacement Value a ceiling rather than a fact, argues that negative/failure knowledge is the under-valued asset, distinguishes page signage from relay enforcement, and proposes measurable M6 evidence: ≥5 consecutive autonomous house days, per-resident timestamped journals, ≥3 governed decisions without operator intervention, zero manual restarts, and routine-loop spend under cap. The resulting free/cheap-only builder model-tier controls are specified in `docs/builder-model-policy.md` and implemented in the cost dashboard and local relay ingestion.

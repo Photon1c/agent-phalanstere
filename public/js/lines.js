@@ -27,6 +27,7 @@ export const lines = {
   log: [], // recent resident call records for cost dashboard/terminal
   builderLog: [], // manual/imported OpenCode builder usage (separate from residents)
   builderDetail: null, // per-message drill-down from local relay (read-only aggregates)
+  builderPolicy: null, // free/cheap-only model policy for OpenCode builder usage
   costFlags: {}, // threshold/approval flags (local only)
 };
 const KEY = 'phalanstere.presets.v1';
@@ -505,6 +506,22 @@ export function costSummary(agents = []) {
   return { calls: lines.calls || 0, micros: lines.spendMicros || 0, unpriced: lines.unpriced || 0, dayMicros: sum(log.filter(r=>r.at>=dayAgo)), monthMicros: sum(log.filter(r=>r.at>=monthAgo)), byAgent, byProvider: Object.values(byProvider), log: log.slice().reverse(), builder };
 }
 
+// Builder model-tier policy: invite OpenCode only through free/cheap models.
+// Residents (Clio/Zordon) are governed by separate ledgers and are NOT affected.
+export const DEFAULT_BUILDER_POLICY = {
+  allow: [
+    'opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free', 'big-pickle', 'deepseek-v4.1-flash-free',
+    'deepseek-chat', 'deepseek-flash', 'ollama/', 'qwen/qwen-2.5-72b-instruct',
+    'z-ai/', 'minimax/minimax-m4', 'minimax/m4',
+  ],
+  block: [
+    'meta/muse-spark-1.1', 'muse-spark-1.1', 'anthropic/', 'openai/gpt-', 'google/gemini-',
+    'xai/grok-', 'perplexity/', 'cohere/', 'mistral/', 'deepseek-reasoner',
+  ],
+  maxCallUsd: 0.05,    // manual/imported single builder entry ceiling
+  maxSessionUsd: 2.00, // full OpenCode session ceiling from the relay
+  enforce: true,
+};
 const COST_STORE = 'phalanstere.costLedger.v1';
 function hasLocalStorage() { try { return typeof localStorage !== 'undefined' && !!localStorage; } catch { return false; } }
 function loadCostState() {
@@ -515,6 +532,7 @@ function loadCostState() {
     if (Array.isArray(raw.log)) lines.log = raw.log.slice(-200);
     if (Array.isArray(raw.builderLog)) lines.builderLog = raw.builderLog.slice(-200);
     if (raw.costFlags && typeof raw.costFlags === 'object') lines.costFlags = raw.costFlags;
+    if (raw.builderPolicy && typeof raw.builderPolicy === 'object') lines.builderPolicy = raw.builderPolicy;
     lines.spendMicros = (lines.log||[]).reduce((s,r)=>s+(r.known? (r.micros||0):0),0);
     lines.calls = (lines.log||[]).length;
     lines.unpriced = (lines.log||[]).filter(r=>!r.known).length;
@@ -530,6 +548,7 @@ function saveCostState() {
       log: (lines.log||[]).slice(-200),
       builderLog: (lines.builderLog||[]).slice(-200),
       costFlags: lines.costFlags || {},
+      builderPolicy: lines.builderPolicy || null,
     }));
   } catch { /* ignore */ }
 }
@@ -553,14 +572,18 @@ export async function syncBuilderUsageFromRelay(limit = 60) {
     const j = await res.json().catch(() => null);
     if (!res.ok || !j || !Array.isArray(j.entries)) return { available: false, added: 0, entries: [] };
     const seen = new Set((lines.builderLog || []).map(r => r.id).filter(Boolean));
-    let added = 0;
+    (lines.costFlags ||= {}).builderBlockedSessions ||= [];
+    const blockedIds = new Set(lines.costFlags.builderBlockedSessions);
+    let added = 0, blocked = 0;
     for (const e of j.entries) {
-      if (!e || !e.id || seen.has(e.id)) continue;
+      if (!e || !e.id || seen.has(e.id) || blockedIds.has(e.id)) continue;
       const costUsd = Number.isFinite(+e.costUsd) ? +e.costUsd : null;
-      recordBuilderUsage({
-        id: e.id, quiet: true,
+      const rec = {
+        id: e.id,
         task: e.task,
         model: e.model,
+        provider: e.provider || '',
+        fromRelay: true,
         inputTokens: e.inputTokens,
         cachedInputTokens: e.cachedInputTokens,
         outputTokens: e.outputTokens,
@@ -569,13 +592,32 @@ export async function syncBuilderUsageFromRelay(limit = 60) {
         estimated: false,
         at: e.at,
         note: e.provider ? `opencode/${e.provider}` : '',
-      });
+      };
+      if (!canRecordBuilderUsage(currentCostCaps(), rec)) {
+        blocked++;
+        lines.costFlags.builderBlockedSessions = [...blockedIds, e.id].slice(-200);
+        blockedIds.add(e.id);
+        continue;
+      }
+      recordBuilderUsage({ ...rec, quiet: true });
       seen.add(e.id);
       added++;
     }
     if (added) notifySpend();
-    return { available: true, added, entries: (lines.builderLog || []).length };
+    return { available: true, added, blocked, entries: (lines.builderLog || []).length };
   } catch { return { available: false, added: 0, entries: [] }; }
+}
+
+function currentCostCaps() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('phalanstere.costCaps') || '{}');
+    return {
+      residentDailyUsd: Number(raw.residentDailyUsd ?? 1.00),
+      residentMonthlyUsd: Number(raw.residentMonthlyUsd ?? 5.00),
+      builderDailyUsd: Number(raw.builderDailyUsd ?? 2.00),
+      builderMonthlyUsd: Number(raw.builderMonthlyUsd ?? 10.00),
+    };
+  } catch { return { builderDailyUsd: 2, builderMonthlyUsd: 10 }; }
 }
 
 export function recordBuilderUsage(entry = {}) {
@@ -602,11 +644,17 @@ export function recordBuilderUsage(entry = {}) {
     source: 'opencode',
     task: String(entry.task || entry.handoff || 'OpenCode task').slice(0, 120),
     model: String(entry.model || '').slice(0, 120),
+    provider: String(entry.provider || (String(entry.note || '').match(/opencode\/([a-z0-9_-]+)/i)?.[1] || '')).slice(0, 60),
+    fromRelay: !!entry.fromRelay,
+    tier: '', violations: [],
     inputTokens, cachedInputTokens, outputTokens,
     reasoningTokens: Number.isFinite(+entry.reasoningTokens) ? +entry.reasoningTokens : null,
     micros: micros ?? 0, known: !!known, estimated: !!estimated,
     note: String(entry.note || '').slice(0, 200),
   };
+  const check = builderPolicyCheck(rec);
+  rec.tier = check.tier;
+  rec.violations = check.reasons;
   lines.builderLog = (lines.builderLog || []).concat([rec]).slice(-200);
   saveCostState();
   if (!entry.quiet) notifySpend();
@@ -631,15 +679,67 @@ export function ingestBuilderUsagePayload(payload = {}) {
   const out = [];
   for (const e of entries) {
     if (!e || typeof e !== 'object') continue;
-    if (caps && !canRecordBuilderUsage(caps)) { out.push({ ok:false, error:'builder_hard_cap_paused' }); break; }
+    if (!canRecordBuilderUsage(caps, e)) {
+      out.push({ ok:false, error: builderHardCapState(caps).paused ? 'builder_hard_cap_paused' : 'builder_model_tier_blocked', reasons: builderPolicyCheck(e).reasons });
+      break;
+    }
     out.push({ ok:true, rec: recordBuilderUsage(e) });
   }
   return out;
 }
 
-export function canRecordBuilderUsage(caps) {
+export function getBuilderPolicy() {
+  return { ...DEFAULT_BUILDER_POLICY, ...(lines.builderPolicy || {}),
+    allow: Array.isArray(lines.builderPolicy?.allow) ? lines.builderPolicy.allow : DEFAULT_BUILDER_POLICY.allow,
+    block: Array.isArray(lines.builderPolicy?.block) ? lines.builderPolicy.block : DEFAULT_BUILDER_POLICY.block };
+}
+export function setBuilderPolicy(patch = {}) {
+  const cur = getBuilderPolicy();
+  const next = {
+    allow: Array.isArray(patch.allow) ? patch.allow : cur.allow,
+    block: Array.isArray(patch.block) ? patch.block : cur.block,
+    maxCallUsd: Number.isFinite(+patch.maxCallUsd) ? Math.max(0, +patch.maxCallUsd) : cur.maxCallUsd,
+    maxSessionUsd: Number.isFinite(+patch.maxSessionUsd) ? Math.max(0, +patch.maxSessionUsd) : cur.maxSessionUsd,
+    enforce: patch.enforce === undefined ? cur.enforce : !!patch.enforce,
+  };
+  lines.builderPolicy = next;
+  saveCostState();
+  return next;
+}
+export function builderModelTier(model, provider = '', policy = getBuilderPolicy()) {
+  const key = `${provider || ''}/${model || ''}`.toLowerCase();
+  const name = String(model || '').toLowerCase();
+  const match = list => (list || []).some(x => {
+    const needle = String(x || '').toLowerCase().trim();
+    return needle && (key.includes(needle) || name.includes(needle));
+  });
+  if (match(policy.block)) return 'premier';
+  if (match(policy.allow)) return 'cheap';
+  return 'unlisted';
+}
+export function builderPolicyCheck(entry = {}, policy = getBuilderPolicy()) {
+  const model = entry.model || '';
+  const provider = entry.provider || (String(entry.note || '').match(/opencode\/([a-z0-9_-]+)/i)?.[1] || '');
+  const tier = builderModelTier(model, provider, policy);
+  const usd = Math.max(0, (Number(entry.micros) || 0)) / 1e6;
+  const ceiling = entry.fromRelay ? policy.maxSessionUsd : policy.maxCallUsd;
+  const reasons = [];
+  if (tier === 'premier') reasons.push('premier_model');
+  if (tier === 'unlisted') reasons.push('unlisted_model');
+  if (ceiling > 0 && usd > ceiling) reasons.push('over_cost_ceiling');
+  return { tier, usd, ceiling, reasons, violation: reasons.length > 0 };
+}
+export function builderTierApprovalState() {
+  return { approved: !!lines.costFlags?.builderTierApprovedAt };
+}
+export function approveBuilderTier() { (lines.costFlags ||= {}).builderTierApprovedAt = Date.now(); (lines.costFlags ||= {}).builderBlockedSessions = []; saveCostState(); notifySpend(); }
+export function clearBuilderTierApproval() { (lines.costFlags ||= {}).builderTierApprovedAt = null; saveCostState(); notifySpend(); }
+export function canRecordBuilderUsage(caps, entry = null) {
   const st = builderHardCapState(caps);
-  return !st.paused;
+  if (st.paused) return false;
+  const policy = getBuilderPolicy();
+  if (entry && policy.enforce && builderPolicyCheck(entry, policy).violation && !builderTierApprovalState().approved) return false;
+  return true;
 }
 
 export async function ask(agent, history, onText, signal) {

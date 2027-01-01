@@ -55,7 +55,7 @@ test('relay OpenCode ingestion dedupes sessions and carries only non-sensitive f
     available: true,
     entries: [
       { id: 'ses_a', task: 'Add muse agent', model: 'big-pickle', costUsd: 0.12, inputTokens: 5000, outputTokens: 400, cachedInputTokens: 1000, at: Date.now() },
-      { id: 'ses_b', task: 'Fix ledger', model: 'muse-spark-1.1', costUsd: 0.0048, inputTokens: 100, outputTokens: 50, cachedInputTokens: 0, at: Date.now() },
+      { id: 'ses_b', task: 'Fix ledger', model: 'deepseek-chat', costUsd: 0.0048, inputTokens: 100, outputTokens: 50, cachedInputTokens: 0, at: Date.now() },
     ],
   };
   globalThis.fetch = async () => jsonResponse(payload);
@@ -89,5 +89,58 @@ test('relay drill-down detail loads read-only aggregates', async () => {
   assert.equal(L.lines.builderDetail.totalCost, 49.205662);
   assert.equal(urls[0], 'api/builder-usage/detail?days=2&top=10');
   assert.equal(JSON.stringify(d).includes('SECRET'), false);
+  L.lines.relay = null;
+});
+
+
+test('builder model-tier policy blocks premier frontier models and over-ceiling entries', () => {
+  L.lines.builderLog = [];
+  L.lines.costFlags = {};
+  L.lines.builderPolicy = null;
+  const caps = { builderDailyUsd: 2, builderMonthlyUsd: 10 };
+  assert.equal(L.builderModelTier('muse-spark-1.1', 'meta'), 'premier');
+  assert.equal(L.builderModelTier('big-pickle', 'opencode'), 'cheap');
+  assert.equal(L.builderModelTier('deepseek-chat', 'deepseek'), 'cheap');
+  const blocked = L.ingestBuilderUsagePayload({
+    caps, task: 'Premier build', model: 'muse-spark-1.1', provider: 'meta', micros: 1200, at: Date.now(),
+  });
+  assert.equal(blocked[0].ok, false);
+  assert.equal(blocked[0].error, 'builder_model_tier_blocked');
+  assert.ok(blocked[0].reasons.includes('premier_model'));
+  assert.equal(L.costSummary([]).builder.calls, 0);
+  const overCeiling = L.ingestBuilderUsagePayload({
+    caps, task: 'Expensive cheap model', model: 'deepseek-chat', micros: 90000, at: Date.now(),
+  });
+  assert.equal(overCeiling[0].ok, false);
+  assert.ok(overCeiling[0].reasons.includes('over_cost_ceiling'));
+  L.approveBuilderTier();
+  const allowed = L.ingestBuilderUsagePayload({
+    caps, task: 'Exception build', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.now(),
+  });
+  assert.equal(allowed[0].ok, true);
+  assert.equal(allowed[0].rec.tier, 'premier');
+  assert.ok(allowed[0].rec.violations.includes('premier_model'));
+  L.clearBuilderTierApproval();
+  assert.equal(L.ingestBuilderUsagePayload({ caps, task: 'Blocked again', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.now() })[0].ok, false);
+  L.lines.builderPolicy = null;
+});
+
+test('relay sync enforces builder model-tier and session ceilings without breaking dedupe', async () => {
+  L.lines.builderLog = [];
+  L.lines.costFlags = {};
+  L.lines.builderPolicy = null;
+  L.lines.relay = { providers: {} };
+  const payload = { available: true, entries: [
+    { id: 'ses_cheap', task: 'Local task', model: 'big-pickle', provider: 'opencode', costUsd: 0.002, at: Date.now() },
+    { id: 'ses_premier', task: 'Frontier build', model: 'muse-spark-1.1', provider: 'meta', costUsd: 49.12, at: Date.now() },
+    { id: 'ses_over', task: 'Session over ceiling', model: 'big-pickle', provider: 'opencode', costUsd: 4.50, at: Date.now() },
+  ]};
+  globalThis.fetch = async () => jsonResponse(payload);
+  const r = await L.syncBuilderUsageFromRelay(60);
+  assert.equal(r.available, true);
+  assert.equal(r.added, 1);
+  assert.equal(r.blocked, 2);
+  assert.equal(L.costSummary([]).builder.micros, 2000);
+  assert.equal((await L.syncBuilderUsageFromRelay(60)).blocked, 0);
   L.lines.relay = null;
 });

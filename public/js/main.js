@@ -11,6 +11,7 @@ import {
   connectAccount, disconnectAccount, setRemember, refreshAccount, openRouterMapping, saveOpenRouterMapping,
   rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary, recordBuilderUsage,
   approveBuilderHardCap, clearBuilderApproval, builderHardCapState, ingestBuilderUsagePayload, canRecordBuilderUsage, syncBuilderUsageFromRelay, syncBuilderDetailFromRelay,
+  getBuilderPolicy, setBuilderPolicy, builderModelTier, builderPolicyCheck, builderTierApprovalState, approveBuilderTier, clearBuilderTierApproval,
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
@@ -636,6 +637,13 @@ function capBar(label, usedMicros, capUsd) {
 
 let builderDetailHour = '';
 
+function builderTierBadge(model, provider = '') {
+  const tier = builderModelTier(model, provider);
+  const color = tier === 'cheap' ? '#54b37a' : tier === 'premier' ? '#d35d6e' : '#d3a43a';
+  const label = tier === 'cheap' ? 'cheap/free' : tier === 'premier' ? 'PREMIER' : 'unlisted';
+  return `<b style="color:${color}" title="Builder model-tier policy">${label}</b>`;
+}
+
 function paintBuilderDetailHtml() {
   const d = lines.builderDetail;
   if (!d) return '<p class="sub">No drill-down loaded. Start the local relay on 127.0.0.1:8808 and click Load drill-down.</p>';
@@ -653,14 +661,14 @@ function paintBuilderDetailHtml() {
     <span><b>${n(d.calls)}</b> assistant calls</span>
     <span><b>${n((d.byModel || []).reduce((s,r)=>s+(r.cachedInputTokens||0),0))}</b> cached input tokens</span>
   </div>`;
-  const modelRows = (d.byModel || []).map(r => `<tr><td>${esc(r.model)}</td><td>${r.calls}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.reasoningTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.cost||0)*1e6)}</td></tr>`).join('');
+  const modelRows = (d.byModel || []).map(r => `<tr><td>${esc(r.model)} ${builderTierBadge(r.model)}</td><td>${r.calls}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.reasoningTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.cost||0)*1e6)}</td></tr>`).join('');
   const dayRows = (d.byDay || []).map(r => `<tr><td>${esc(r.day)}</td><td>${r.calls}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.reasoningTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.cost||0)*1e6)}</td></tr>`).join('');
   const hours = (d.byHour || []).slice(0, 24);
   if (builderDetailHour && !hours.some(r => r.hour === builderDetailHour)) builderDetailHour = '';
   const hourOptions = `<option value=""${!builderDetailHour ? ' selected' : ''}>All hours</option>` +
     hours.map(r => `<option value="${esc(r.hour)}"${builderDetailHour === r.hour ? ' selected' : ''}>${esc(r.hour)} · ${formatUSD((r.cost||0)*1e6)} (${r.calls})</option>`).join('');
   const shownCalls = (d.topCalls || []).filter(r => !builderDetailHour || String(r.time || '').startsWith(builderDetailHour));
-  const topRows = shownCalls.map(r => `<tr><td>${esc(r.time)}</td><td>${esc(r.task||'')}</td><td>${esc(r.model)}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.costUsd||0)*1e6)}</td></tr>`).join('');
+  const topRows = shownCalls.map(r => `<tr><td>${esc(r.time)}</td><td>${esc(r.task||'')}</td><td>${esc(r.model)} ${builderTierBadge(r.model, r.model.split('/')[0])}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.costUsd||0)*1e6)}</td></tr>`).join('');
   const tables = `<table class="cost-table"><thead><tr><th>Model</th><th>Calls</th><th>In</th><th>Out</th><th>Reasoning</th><th>Cached in</th><th>Cost</th></tr></thead><tbody>${modelRows}</tbody></table>
     <details class="cost-log"><summary>By day</summary><table class="cost-table"><thead><tr><th>Day</th><th>Calls</th><th>In</th><th>Out</th><th>Reasoning</th><th>Cached in</th><th>Cost</th></tr></thead><tbody>${dayRows}</tbody></table></details>
     <details class="cost-log" open><summary>Top paid calls (${shownCalls.length})</summary>
@@ -758,16 +766,37 @@ function paintCostBoard() {
   }</tbody></table>` : '<p class="sub">No resident LLM calls recorded yet. Ask a resident or start a meeting to see Muse/Clio cost.</p>';
 
   const bState = builderHardCapState(caps);
+  const bp = getBuilderPolicy();
+  const tierState = builderTierApprovalState();
+  const violationCount = (s.builder?.log || []).filter(r => (r.violations || builderPolicyCheck(r).reasons).length).length;
   const builderRows = (s.builder?.log || []).slice(0,8);
+  const parseList = v => String(v || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+  const policyPanel = `<details class="cost-log"><summary>Builder model-tier policy (free/cheap only)</summary>
+    <p class="sub">Invite OpenCode only through free or cheap models; premier frontier tiers (e.g. <code>meta/muse-spark-1.1</code>) are blocked from Phalanstère's builder ledger unless explicitly approved. Resident Clio/Zordon calls on Muse Spark are governed separately and unaffected. This gates the page, presets and local relay ingestion; hard-blocking the external OpenCode CLI requires an OpenCode-side hook (<code>docs/builder-model-policy.md</code>).</p>
+    <div class="bar" style="margin:6px 0 8px">
+      <label><input type="checkbox" id="bpEnforce"${bp.enforce ? ' checked' : ''}> Enforce allow/block and ceilings</label>
+      <label>Max manual entry $<input id="bpCall" type="number" min="0" step="0.01" value="${bp.maxCallUsd}" style="width:70px"></label>
+      <label>Max relay session $<input id="bpSession" type="number" min="0" step="0.1" value="${bp.maxSessionUsd}" style="width:70px"></label>
+    </div>
+    <div class="bar" style="margin:4px 0"><label style="flex:1">Allowed free/cheap model prefixes (comma or newline)<textarea id="bpAllow" rows="2" style="width:100%">${esc(bp.allow.join(', '))}</textarea></label></div>
+    <div class="bar" style="margin:4px 0"><label style="flex:1">Blocked premier model prefixes<textarea id="bpBlock" rows="2" style="width:100%">${esc(bp.block.join(', '))}</textarea></label></div>
+    <div class="bar" style="margin:6px 0">
+      <button type="button" id="bpSave" class="ghost">Save builder model policy</button>
+      <button type="button" id="bTierApprove" class="ghost"${tierState.approved ? ' disabled' : ''}>Approve tier exception</button>
+      <button type="button" id="bTierClear" class="ghost"${!tierState.approved ? ' disabled' : ''}>Clear tier exception</button>
+    </div>
+    <p class="sub">Current tier: ${bp.enforce ? (tierState.approved ? '<b style="color:#d3a43a">Enforced (exception approved)</b>' : '<b style="color:#54b37a">Enforced — free/cheap only</b>') : '<b style="color:#d3a43a">Advisory (enforcement off)</b>'}. Ledger tier violations recorded: ${violationCount}.</p>
+  </details>`;
   const builder = `<details class="cost-log" ${builderRows.length?'open':''}><summary>Builder/OpenCode ledger (${s.builder?.calls||0} entries, separate)</summary>
-    <p class="sub">Builder status: ${bState.paused ? '<b style="color:#d35d6e">PAUSED at hard cap (approval required)</b>' : bState.over ? '<b style="color:#d3a43a">Over hard cap (approved)</b>' : '<b style="color:#54b37a">Within caps</b>'}. Builder usage is never folded into Clio/Zordon.</p>
+    <p class="sub">Builder status: ${bState.paused ? '<b style="color:#d35d6e">PAUSED at hard cap (approval required)</b>' : bState.over ? '<b style="color:#d3a43a">Over hard cap (approved)</b>' : '<b style="color:#54b37a">Within caps</b>'} · Model tier: ${bp.enforce ? (tierState.approved ? '<b style="color:#d3a43a">exception approved</b>' : '<b style="color:#54b37a">free/cheap only</b>') : 'advisory'} · ${violationCount} violation${violationCount === 1 ? '' : 's'}. Builder usage is never folded into Clio/Zordon.</p>
     <div class="bar" style="margin:6px 0 8px">
       <button type="button" id="bSync" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808 for OpenCode ingestion"' : ''}>Sync OpenCode sessions</button>
       <button type="button" id="bApprove" class="ghost"${!bState.over || bState.approved ? ' disabled' : ''}>Approve builder over hard cap</button>
       <button type="button" id="bClearApproval" class="ghost"${!bState.approved ? ' disabled' : ''}>Clear builder approval</button>
     </div>
+    ${policyPanel}
     ${
-    builderRows.length ? `<table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model</th><th>In</th><th>Cached</th><th>Out</th><th>Cost</th></tr></thead><tbody>${builderRows.map(r=>`<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.task||'')}</td><td>${esc(r.model||'')}</td><td>${r.inputTokens??'-'}</td><td>${r.cachedInputTokens??'-'}</td><td>${r.outputTokens??'-'}</td><td>${r.known?formatUSD(r.micros):'n/a'}${r.estimated?' est':''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">No builder/OpenCode usage recorded yet. Add a manual/imported entry below to keep it separate from residents.</p>'
+    builderRows.length ? `<table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model / tier</th><th>In</th><th>Cached</th><th>Out</th><th>Cost</th></tr></thead><tbody>${builderRows.map(r=>`<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.task||'')}</td><td>${esc(r.model||'')} ${builderTierBadge(r.model, r.provider)}${(r.violations||[]).length ? ' <small style="color:#d35d6e">'+esc(r.violations.join(','))+'</small>' : ''}</td><td>${r.inputTokens??'-'}</td><td>${r.cachedInputTokens??'-'}</td><td>${r.outputTokens??'-'}</td><td>${r.known?formatUSD(r.micros):'n/a'}${r.estimated?' est':''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">No builder/OpenCode usage recorded yet. Add a manual/imported entry below to keep it separate from residents.</p>'
   }</details>`;
 
   const recent = (s.log || []).slice(0, 12);
@@ -781,7 +810,7 @@ function paintCostBoard() {
     '--- resident ---',
     ...rows.map(r => `${(r.name||'').padEnd(10)} provider=${(r.provider||'').padEnd(10)} model=${(r.last?.model||r.model||'').padEnd(24)} calls=${String(r.calls).padEnd(3)} in=${r.inputTokens||0} cached=${r.cachedInputTokens||0} out=${r.outputTokens||0} cost=${formatUSD(r.micros)} day=${formatUSD(r.dayMicros||0)} month=${formatUSD(r.monthMicros||0)}`),
     '--- builder/opencode (separate) ---',
-    ...(s.builder?.log||[]).slice(0,20).map(r => `${new Date(r.at).toISOString()} task=${JSON.stringify(r.task||'')} model=${JSON.stringify(r.model||'')} in=${r.inputTokens??0} cached=${r.cachedInputTokens??0} out=${r.outputTokens??0} cost=${formatUSD(r.micros)}${r.estimated?' est':''}`)
+    ...(s.builder?.log||[]).slice(0,20).map(r => `${new Date(r.at).toISOString()} task=${JSON.stringify(r.task||'')} model=${JSON.stringify(r.model||'')} tier=${r.tier||builderModelTier(r.model,r.provider)} violations=${(r.violations||[]).join('|')||'-'} in=${r.inputTokens??0} cached=${r.cachedInputTokens??0} out=${r.outputTokens??0} cost=${formatUSD(r.micros)}${r.estimated?' est':''}`)
   ].join('\n'))}</pre></details>`;
   const detail = `<details class="cost-log"><summary>OpenCode token drill-down (per-message aggregates)</summary>
     <div class="bar" style="margin:6px 0 8px">
@@ -825,7 +854,7 @@ function paintCostBoard() {
     const st = builderHardCapState(capsNow);
     if (st.paused) { toast('Builder/OpenCode is paused at hard cap. Approve to continue.'); return; }
     const usd = out.querySelector('#bUsd')?.value;
-    recordBuilderUsage({
+    const entry = {
       task: out.querySelector('#bTask')?.value || 'OpenCode task',
       model: out.querySelector('#bModel')?.value || '',
       inputTokens: Number(out.querySelector('#bIn')?.value || 0),
@@ -833,14 +862,39 @@ function paintCostBoard() {
       outputTokens: Number(out.querySelector('#bOut')?.value || 0),
       micros: usd !== '' && usd != null ? Math.round(Number(usd) * 1e6) : null,
       estimated: !(usd !== '' && usd != null),
-    });
-    paintCostBoard(); toast('Builder/OpenCode entry added (separate ledger).');
+    };
+    const check = builderPolicyCheck(entry);
+    if (!canRecordBuilderUsage(capsNow, entry)) {
+      addToBoard('system', `Builder entry blocked by model-tier policy: model=${entry.model || 'unknown'} tier=${check.tier} reasons=${check.reasons.join(',') || 'hard_cap'}.`, 'cost');
+      paintCostBoard();
+      toast(`Blocked by builder model-tier policy (${check.reasons.join(', ') || 'hard cap'}). Approve a tier exception if intentional.`);
+      return;
+    }
+    recordBuilderUsage(entry);
+    paintCostBoard(); toast('Builder/OpenCode entry added (separate ledger, free/cheap tier).');
   });
   out.querySelector('#bSync')?.addEventListener('click', async () => {
     const r = await syncBuilderUsageFromRelay(60);
     paintSpend(); paintCostBoard();
-    toast(r.available ? `OpenCode ledger synced (${r.added} new session${r.added === 1 ? '' : 's'}).` : 'OpenCode ledger unavailable (start local relay on 127.0.0.1:8808).');
+    toast(r.available ? `OpenCode ledger synced (${r.added} new session${r.added === 1 ? '' : 's'}${r.blocked ? `, ${r.blocked} blocked by caps/model tier` : ''}).` : 'OpenCode ledger unavailable (start local relay on 127.0.0.1:8808).');
   });
+  out.querySelector('#bpSave')?.addEventListener('click', () => {
+    const parseList = v => String(v || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+    setBuilderPolicy({
+      allow: parseList(out.querySelector('#bpAllow')?.value),
+      block: parseList(out.querySelector('#bpBlock')?.value),
+      maxCallUsd: Number(out.querySelector('#bpCall')?.value),
+      maxSessionUsd: Number(out.querySelector('#bpSession')?.value),
+      enforce: !!out.querySelector('#bpEnforce')?.checked,
+    });
+    paintCostBoard(); toast('Builder model-tier policy saved (local only).');
+  });
+  out.querySelector('#bTierApprove')?.addEventListener('click', () => {
+    approveBuilderTier();
+    addToBoard('system', `Builder model-tier exception approved by visitor at ${new Date().toLocaleString()}. Premier/expensive OpenCode spend is now permitted in the builder ledger.`, 'cost');
+    paintCostBoard(); toast('Builder tier exception approved (local); logged to blackboard.');
+  });
+  out.querySelector('#bTierClear')?.addEventListener('click', () => { clearBuilderTierApproval(); paintCostBoard(); toast('Builder tier exception cleared (free/cheap only).'); });
   out.querySelector('#bApprove')?.addEventListener('click', () => { approveBuilderHardCap(); addToBoard('system', `Builder/OpenCode hard-cap override approved by visitor at ${new Date().toLocaleString()}.`, 'cost'); paintCostBoard(); toast('Builder hard-cap approved (local).'); });
   out.querySelector('#bClearApproval')?.addEventListener('click', () => { clearBuilderApproval(); paintCostBoard(); toast('Builder hard-cap approval cleared.'); });
 }
@@ -855,12 +909,12 @@ function resetSpendMeter() {
 }
 
 function exportCostCsv() {
-  const rows = [['kind','time','name_or_task','provider_source','model','account','via','known','estimated','micros','usd_est','input_tokens','cached_input_tokens','output_tokens','note']];
+  const rows = [['kind','time','name_or_task','provider_source','model','account','via','known','estimated','micros','usd_est','input_tokens','cached_input_tokens','output_tokens','builder_tier','policy_violations','note']];
   for (const r of (lines.log || [])) {
-    rows.push(['resident', new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', '']);
+    rows.push(['resident', new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', '', '', '']);
   }
   for (const r of (lines.builderLog || [])) {
-    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.note||'']);
+    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.tier || builderModelTier(r.model, r.provider), (r.violations||[]).join('|'), r.note||'']);
   }
   const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')], {type:'text/csv'});
   const a = document.createElement('a');

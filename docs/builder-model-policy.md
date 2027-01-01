@@ -1,6 +1,6 @@
 # Builder Model Policy — Free/Cheap Tier Only for OpenCode
 
-**Status:** Spec + local controls (January 1, 2027)
+**Status:** Implemented in page + local relay ingestion (January 1, 2027)
 **Context:** `docs/capitalization-and-value-ledger.txt` records **$49.205662** of `meta/muse-spark-1.1` (Muse Spark) builder spend incurred through OpenCode while developing Agent Phalanstère (728 assistant calls, 98.3% cache hit, $41.7627 of it cached input). That was **builder** expenditure, not resident spend, and it came from OpenCode's model selection — not from Clio/Zordon living in the house. The policy below prevents a recurrence.
 
 ## Principle
@@ -21,8 +21,8 @@ The house already separates residents from builders in the ledger and caps both.
 
 ## Required Controls
 
-1. **Builder model allowlist (page + relay).** The cost dashboard exposes an editable **Builder model policy**: permitted free/cheap model prefixes and a blocked premier-tier list. Ingested and manually entered builder rows are checked against it.
-2. **Per-call cost ceiling.** A builder call above the configured ceiling (default `$0.05`) is flagged as a tier violation in the blackboard and blocked from unauthorized ingestion until approved, even if the daily cap has room.
+1. **Builder model allowlist (page + relay).** `public/js/lines.js` defines `DEFAULT_BUILDER_POLICY` and the cost dashboard exposes an editable **Builder model-tier policy**: permitted free/cheap prefixes, blocked premier prefixes, and `enforce` toggle. `syncBuilderUsageFromRelay`, `ingestBuilderUsagePayload` and the manual builder form all check it; violating rows are blocked (with a blackboard `cost` note on manual entry) and marked with tier/violations in the ledger table, drill-down, CSV export and terminal view. Resident Clio/Zordon calls are unaffected.
+2. **Per-call / per-session cost ceilings.** Default `$0.05` per manually recorded builder entry and `$2.00` per synced OpenCode session. Exceeding either is a `over_cost_ceiling` violation blocked from ingestion even if the daily cap has room; blocked session IDs are remembered to avoid repeated re-counting and are cleared on approval.
 3. **Threshold alerts + hard-cap pause (existing).** 50/80/100% warnings, blackboard `cost` notes, and builder pause/approval at the hard cap remain in force.
 4. **No frontier defaults in builder config.** Builder handoffs and presets must name a free/cheap model; the relay never substitutes a premier model for a builder route and excludes free models only from *visitor chat* model lists (`public/js/lines.js`), never from builder work.
 5. **Privacy unchanged.** No API keys, account IDs or billing credentials in the policy, dashboard, blackboard, shared doc, presets, or CSV exports. The relay reads OpenCode's database read-only and returns aggregates/titles only.
