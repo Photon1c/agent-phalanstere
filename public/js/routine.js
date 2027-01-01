@@ -97,6 +97,7 @@ export function createResidentState(agent, houseSeed = 'house') {
     dayCalls: 0,
     dayKey: null,
     journal: loadJournal(agent.data.id),
+    moodHistory: [{ mood: 'settling in', energy: 0.6 + rng() * 0.3, at: Date.now() }],
   };
 }
 
@@ -335,7 +336,17 @@ export class Routine {
         }
       }
 
+      const prevMood = st.mood;
       st.mood = phase.mood;
+      // Track mood history for sparkline (last 20)
+      try {
+        const now = Date.now();
+        const last = st.moodHistory?.[st.moodHistory.length - 1];
+        if (!last || last.mood !== st.mood || (now - (last.at || 0)) > 60000 || Math.abs((last.energy||0) - st.energy) > 0.15) {
+          st.moodHistory = (st.moodHistory || []).concat({ mood: st.mood, energy: st.energy, sociability: st.sociability, focus: st.focus, intention: st.intention, at: now });
+          if (st.moodHistory.length > 20) st.moodHistory = st.moodHistory.slice(-20);
+        }
+      } catch {}
       const bubble = bubbleFor(agent, st, phase, agent.room);
       st.bubble = bubble;
       this.onBubble(agent, bubble, { phase: phase.name, quiet, connected });

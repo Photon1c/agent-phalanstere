@@ -167,6 +167,12 @@ function paintCard() {
             <span class="sub">Speed: <b>${(a.speed||0).toFixed(2)}</b></span>
           </div>
         </div>
+        <div style="margin-top:8px;">
+          <label class="f" style="margin:0;">📈 Mood history (last 20) — energy / sociability / focus</label>
+          <canvas id="moodSpark" width="300" height="60" style="width:100%;height:60px;background:#1a1a2e;border-radius:6px;display:block;"></canvas>
+          <div id="moodLabels" style="display:flex;gap:8px;font-size:10px;opacity:0.7;margin-top:2px;"><span style="color:#2ebf5a">● energy</span><span style="color:#5a7dff">● social</span><span style="color:#8a2be2">● focus</span></div>
+          <div id="moodHistoryText" style="font-size:10px;opacity:0.6;max-height:60px;overflow-y:auto;margin-top:4px;">${(rstate.moodHistory||[]).slice(-10).reverse().map(h=>`${new Date(h.at).toLocaleTimeString()} ${esc(h.mood)} (${esc(h.intention||'')})`).join('<br>')}</div>
+        </div>
         <div class="row2" style="margin-top:10px;">
           <button type="button" id="actRest" title="Boost energy + send to studio">🛋️ Rest</button>
           <button type="button" id="actSocial" title="Boost sociability + send to breakroom">💬 Social</button>
@@ -207,6 +213,39 @@ function paintCard() {
     $('actJournal') && ($('actJournal').onclick = () => { const note = prompt('Journal note for '+a.data.name+':'); if (note) { const st = routine?.stateFor?.(a); if (st) { st.journal = st.journal || []; st.journal.push({ day: new Date().toISOString().slice(0,10), text: note, phase: 'manual', ts: Date.now() }); saveJournal(a.data.id, st.journal); toast('Journal note added'); paintCard(); } } });
     $('actClearJournal') && ($('actClearJournal').onclick = () => { if (confirm('Clear journal for '+a.data.name+'?')) { const st = routine?.stateFor?.(a); if (st) { st.journal=[]; clearJournal(a.data.id); paintCard(); } } });
     $('actBoostAll') && ($('actBoostAll').onclick = () => { setMood({ energy: 1, sociability: 1, focus: 1, mood: 'energized', intention: 'socialize' }); a.dwell=30; toast('Boosted all!'); });
+    // Sparkline for mood history
+    try {
+      const canvas = $('moodSpark');
+      if (canvas && rstate.moodHistory?.length) {
+        const ctx = canvas.getContext('2d');
+        const hist = rstate.moodHistory.slice(-20);
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0,0,w,h);
+        // Grid
+        ctx.strokeStyle = '#333'; ctx.lineWidth = 0.5;
+        for (let i=0;i<=4;i++) { const y = (h/4)*i; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
+        // Draw lines: energy green, sociability blue, focus purple
+        const drawLine = (key, color) => {
+          ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
+          hist.forEach((entry, idx) => {
+            const x = (idx / Math.max(1, hist.length-1)) * w;
+            const y = h - (entry[key]||0) * h;
+            if (idx===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+          });
+          ctx.stroke();
+        };
+        drawLine('energy', '#2ebf5a');
+        drawLine('sociability', '#5a7dff');
+        drawLine('focus', '#8a2be2');
+        // Mood dots
+        hist.forEach((entry, idx) => {
+          const x = (idx / Math.max(1, hist.length-1)) * w;
+          const y = h - (entry.energy||0) * h;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(x,y,2,0,Math.PI*2); ctx.fill();
+        });
+      }
+    } catch (e) { /* ignore */ }
     wireLineButtons(c); wireMapping(c, d);
   }
   c.querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) }));
