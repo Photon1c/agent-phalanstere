@@ -109,7 +109,9 @@ export async function models() {
 export async function send({ model, system, messages, signal, onText, temperature, maxTokens }) {
   const key = getKey();
   if (!key) throw new LineError('not_connected');
-  const useModel = model || PROVIDERS.qwen?.model || 'qwen2.5-72b-instruct';
+  let useModel = model || PROVIDERS.qwen?.model || 'qwen/qwen-2.5-72b-instruct';
+  // DashScope direct expects bare name like qwen2.5-72b-instruct or qwen-2.5-72b-instruct, not qwen/ prefix (OpenRouter style)
+  if (useModel.startsWith('qwen/')) useModel = useModel.slice(5);
 
   const list = [];
   if (system) list.push({ role: 'system', content: String(system) });

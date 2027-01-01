@@ -10,7 +10,7 @@ export const PROVIDERS = {
   nvidia:    { label: 'NVIDIA',    bot: 'Nemo',   color: 0x86c232, model: 'nvidia/nemotron-3-ultra-550b-a55b', models: ['nvidia/nemotron-3-ultra-550b-a55b'], env: 'NVIDIA_API_KEY' },
   meta:      { label: 'Meta',      bot: 'Zordon', color: 0x2f8fe8, model: 'muse-spark-1.1', models: ['muse-spark-1.1', 'muse-spark-1.2', 'muse-spark-1.3', 'muse-spark-open', 'meta/muse-spark-1.1', 'meta/muse-spark-1.2'], env: 'MUSE_API_KEY' },
   deepseek:  { label: 'DeepSeek',  bot: 'DeepSeek', color: 0x1a5fb4, model: 'deepseek-chat', models: ['deepseek-chat', 'deepseek-reasoner'], env: 'DEEPSEEK_API_KEY' },
-  qwen:      { label: 'Qwen',      bot: 'Qwen',   color: 0x8a2be2, model: 'qwen2.5-72b-instruct', models: ['qwen2.5-72b-instruct', 'qwen2.5-coder-32b-instruct'], env: 'QWEN_API_KEY' },
+  qwen:      { label: 'Qwen',      bot: 'Qwen',   color: 0x8a2be2, model: 'qwen/qwen-2.5-72b-instruct', models: ['qwen/qwen-2.5-72b-instruct', 'qwen2.5-72b-instruct', 'qwen2.5-coder-32b-instruct', 'qwen/qwen3.8-27b'], env: 'QWEN_API_KEY' },
   llama:     { label: 'Llama',     bot: 'Llama',  color: 0xff6b35, model: 'llama-3.3-70b-instruct', models: ['llama-3.3-70b-instruct', 'llama-3.1-405b-instruct'], env: 'LLAMA_API_KEY' },
   perplexity:{ label: 'Perplexity',bot: 'Sonar',  color: 0x20808d, model: 'sonar', models: ['sonar', 'sonar-pro'], env: 'PERPLEXITY_API_KEY' },
   cohere:    { label: 'Cohere',    bot: 'Command',color: 0x39594e, model: 'command-r-plus', models: ['command-r-plus', 'command-r'], env: 'COHERE_API_KEY' },

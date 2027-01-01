@@ -102,7 +102,7 @@
     {
       "name": "Qwen",
       "provider": "qwen",
-      "model": "qwen2.5-72b-instruct",
+      "model": "qwen/qwen-2.5-72b-instruct",
       "count": 1,
       "near": [
         "breakroom",
