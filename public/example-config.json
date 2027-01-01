@@ -133,6 +133,19 @@
       ],
       "home": "L1-0",
       "role": "Experiment resident \u2014 text-only, Apache 2.0, no multimodal showing off; the other half of the visitor's Beam-vs-Mistral comparison, arriving first while Mistral remains held pending cheese disposition spec. The test is house culture, not capability: whether residents listen to Beam in meetings or talk over the resident without a famous lab behind it. Keep replies concise."
+    },
+    {
+      "name": "GLM",
+      "provider": "glm",
+      "model": "z-ai/glm-5.3",
+      "count": 1,
+      "near": [
+        "library",
+        "workshop",
+        "conservatory"
+      ],
+      "home": "R1-0",
+      "role": "Wing completion with GLM, inherits does the open-weights wing cohere test. Open-weights faction internal politics, Zhipu. Without Kimi, tests whether open-weights wing coheres. Keep replies concise."
     }
   ]
 }

@@ -46,5 +46,13 @@
     "text": "Decision: Add Reflection Beam as resident #12, fourth of the ranked intake. Studio near the library, quiet corner not far from Zordon and Clio. Reason: experiment resident \u2014 text-only, Apache 2.0, no multimodal showing off; the other half of the visitor's Beam-vs-Mistral comparison, arriving first while Mistral remains held pending cheese disposition spec. The test is house culture, not capability: whether residents listen to Beam in meetings or talk over the resident without a famous lab behind it. Conditions: one day of routine simulation before first visitor chat; existing budget/rate caps, quiet hours, and mute apply equally, no exceptions; journal entry expected by end of first house day; Clio records first-meeting participation (speaking turns taken, interruptions, whether Beam's points are referenced by others). Proposed by visitor, acked by Zordon (chair), recorded by Clio (scribe). Dissent: none recorded. This decision does not lift the Mistral hold; when Mistral eventually arrives, adjacent studios to Beam are preferred so visitors may silently benchmark the pair, as designed.",
     "at": 1700000005000,
     "day": "2026-12-31"
+  },
+  {
+    "id": "decision-glm-006",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked), Clio (recorded)",
+    "text": "Decision: Add GLM as resident #13, revised intake after Beam #12. Studio R1-0 on circulation path library/workshop/conservatory. Reason: wing completion without Kimi, inherits does the open-weights wing cohere test. Conditions: one day routine, caps equal, journal expected. Perplexity/Sonar $17/mo, Qwen $20/mo, Kimi security, Cohere pricing opacity, Mistral cheese hold all still held.",
+    "at": 1700000006000,
+    "day": "2026-12-31"
   }
 ]
