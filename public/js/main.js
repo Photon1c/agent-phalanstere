@@ -140,6 +140,14 @@ function paintCard() {
     const lastLine = last ? `<p class="sub">Last reply: ${last.known ? formatUSD(last.micros) : 'price not reported'}${last.model ? ` on <b>${esc(last.model)}</b>` : ''}.</p>` : '';
     const rstate = routine?.stateFor?.(a);
     const routineLine = rstate ? `<p class="sub" id="routine">${esc(a.routineBubble || rstate.bubble || '')}</p>` : '';
+    const hourCalls = (() => { try { const now = Date.now(); const arr = (rstate.lastCallTimes||[]).filter((t)=>t>now-3600000); return arr.length; } catch { return 0; } })();
+    const dayMax = routine?.cfg?.maxCallsPerDay ?? 6;
+    const hourMax = routine?.cfg?.maxCallsPerHour ?? 2;
+    const dayPct = dayMax ? Math.min(100, (rstate.dayCalls||0)/dayMax*100) : 0;
+    const hourPct = hourMax ? Math.min(100, hourCalls/hourMax*100) : 0;
+    const dwellMax = 30;
+    const dwellPct = Math.min(100, Math.max(0, (a.dwell||0)/dwellMax*100));
+    const taskIcon = rstate.intention==='work'?'🔧':rstate.intention==='socialize'?'💬':rstate.intention==='read'?'📚':rstate.intention==='rest'?'🛋️':rstate.intention==='gather'?'🍽️':'🏠';
     const indicators = rstate ? `
       <div id="indicators" style="margin:10px 0;padding:10px;background:var(--fill);border-radius:10px;border:1px solid var(--line);">
         <h3 style="margin:0 0 8px;font-size:13px;">⚡ Indicators — <small style="font-weight:400;opacity:0.7">${esc(rstate.mood)} · ${esc(rstate.intention)} → ${esc(rstate.targetType)}</small></h3>
@@ -147,6 +155,9 @@ function paintCard() {
           <label class="f" style="margin:0;">Energy ${Math.round(rstate.energy*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.energy*100}%;height:100%;background:${rstate.energy>0.6?'#2ebf5a':rstate.energy>0.3?'#ffb300':'#d93a1c'};transition:width 0.3s"></div></div></label>
           <label class="f" style="margin:0;">Sociability ${Math.round(rstate.sociability*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.sociability*100}%;height:100%;background:#5a7dff;transition:width 0.3s"></div></div></label>
           <label class="f" style="margin:0;">Focus ${Math.round(rstate.focus*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.focus*100}%;height:100%;background:#8a2be2;transition:width 0.3s"></div></div></label>
+          <label class="f" style="margin:0;">📅 Day calls ${rstate.dayCalls||0}/${dayMax} (${Math.round(dayPct)}%)<div style="height:8px;background:#2a2a3a;border-radius:4px;overflow:hidden;"><div style="width:${dayPct}%;height:100%;background:${dayPct>80?'#d93a1c':dayPct>50?'#ffb300':'#2ebf5a'};transition:width 0.3s"></div></div></label>
+          <label class="f" style="margin:0;">⏰ Hour calls ${hourCalls}/${hourMax} (${Math.round(hourPct)}%)<div style="height:8px;background:#2a2a3a;border-radius:4px;overflow:hidden;"><div style="width:${hourPct}%;height:100%;background:${hourPct>=100?'#d93a1c':hourPct>50?'#ffb300':'#5a7dff'};transition:width 0.3s"></div></div></label>
+          <label class="f" style="margin:0;">${taskIcon} Task: ${esc(rstate.intention)} — ${Math.round(a.dwell||0)}s left<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;position:relative;"><div style="width:${dwellPct}%;height:100%;background:linear-gradient(90deg,#2ebf5a,#5a7dff);transition:width 0.5s"></div><span style="position:absolute;left:50%;top:0;transform:translateX(-50%);font-size:8px;line-height:10px;color:#fff;">${Math.round(a.dwell||0)}s</span></div></label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
             <span class="sub">Dwell: <b>${Math.round(a.dwell||0)}s</b></span>
             <span class="sub">Journal: <b>${rstate.journal?.length||0}</b></span>
