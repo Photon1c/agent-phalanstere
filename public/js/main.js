@@ -13,7 +13,7 @@ import {
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
-import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary } from './routine.js';
+import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal } from './routine.js';
 import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
@@ -116,6 +116,7 @@ function select(s, quiet) { if (s) routine?.markVisitorInteracted?.(); sel = s; 
 const roomList = () => [...house.rooms.values()].filter(r => r.slot.type !== 'stairs' || r.slot.floor === 0);
 function step(n) { const L = roomList(), cur = sel?.room || sel?.agent?.room, i = L.indexOf(cur); if (L.length) select({ room: L[(i + n + L.length) % L.length] }); }
 function dot(p) { return `<i class="dot" style="background:${hex(PROVIDERS[p].color)}"></i>`; }
+
 function paintCard() {
   if (!sel) return; const c = $('cardBody');
   if (sel.room) {
@@ -139,16 +140,67 @@ function paintCard() {
     const lastLine = last ? `<p class="sub">Last reply: ${last.known ? formatUSD(last.micros) : 'price not reported'}${last.model ? ` on <b>${esc(last.model)}</b>` : ''}.</p>` : '';
     const rstate = routine?.stateFor?.(a);
     const routineLine = rstate ? `<p class="sub" id="routine">${esc(a.routineBubble || rstate.bubble || '')}</p>` : '';
-    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
-      <div class="row2"><button id="goHome">See the studio</button><button id="editGroup">Edit resident</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
-      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: side channel, only this resident hears you">Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub">Turn-taking: token shows who has floor (queued if busy). Whisper = private side channel. Decisions → Memory board.</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear this conversation</button>' : ''}`;
+    const indicators = rstate ? `
+      <div id="indicators" style="margin:10px 0;padding:10px;background:var(--fill);border-radius:10px;border:1px solid var(--line);">
+        <h3 style="margin:0 0 8px;font-size:13px;">⚡ Indicators — <small style="font-weight:400;opacity:0.7">${esc(rstate.mood)} · ${esc(rstate.intention)} → ${esc(rstate.targetType)}</small></h3>
+        <div style="display:grid;gap:8px;">
+          <label class="f" style="margin:0;">Energy ${Math.round(rstate.energy*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.energy*100}%;height:100%;background:${rstate.energy>0.6?'#2ebf5a':rstate.energy>0.3?'#ffb300':'#d93a1c'};transition:width 0.3s"></div></div></label>
+          <label class="f" style="margin:0;">Sociability ${Math.round(rstate.sociability*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.sociability*100}%;height:100%;background:#5a7dff;transition:width 0.3s"></div></div></label>
+          <label class="f" style="margin:0;">Focus ${Math.round(rstate.focus*100)}%<div style="height:10px;background:#2a2a3a;border-radius:5px;overflow:hidden;"><div style="width:${rstate.focus*100}%;height:100%;background:#8a2be2;transition:width 0.3s"></div></div></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
+            <span class="sub">Dwell: <b>${Math.round(a.dwell||0)}s</b></span>
+            <span class="sub">Journal: <b>${rstate.journal?.length||0}</b></span>
+            <span class="sub">Room: <b>${esc(a.room?.label||a.room?.slot?.type||'unknown')}</b></span>
+            <span class="sub">Home: <b>${esc(a.home?.label||a.home?.slot?.id||'studio')}</b></span>
+            <span class="sub">State: <b>${esc(a.state)}</b> ${a.busy?'(busy)':''}</span>
+            <span class="sub">Speed: <b>${(a.speed||0).toFixed(2)}</b></span>
+          </div>
+        </div>
+        <div class="row2" style="margin-top:10px;">
+          <button type="button" id="actRest" title="Boost energy + send to studio">🛋️ Rest</button>
+          <button type="button" id="actSocial" title="Boost sociability + send to breakroom">💬 Social</button>
+          <button type="button" id="actFocus" title="Boost focus + send to library">📚 Focus</button>
+          <button type="button" id="actWander" title="Make wander, reset dwell">🚶 Wander</button>
+        </div>
+        <div class="row2" style="margin-top:8px;">
+          <label class="f" style="margin:0;">Send to<select id="actRoom"><option value="">— room —</option>${['library','workshop','kitchen','dining','breakroom','conservatory','music','meeting','servers','studio'].map(rt=>'<option value="'+rt+'">'+rt+'</option>').join('')}</select></label>
+          <button type="button" id="actSend">Send</button>
+        </div>
+        <div class="row2" style="margin-top:8px;">
+          <button type="button" id="actJournal">📝 Add journal note</button>
+          <button type="button" id="actClearJournal" class="plain">Clear journal</button>
+          <button type="button" id="actBoostAll" title="Boost all stats">⚡ Boost all</button>
+        </div>
+      </div>
+    ` : '<p class="sub">Routine paused — enable autonomy to see live indicators (energy, sociability, focus, mood, intention, dwell).</p>';
+    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${indicators}${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
+      <div class="row2"><button id="goHome">See studio</button><button id="editGroup">Edit resident</button><button id="inspectRefresh" class="plain">↻ Refresh</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
+      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel">Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private · Board saves decisions</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
     $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('whisperTalk').onclick = () => { const t = $('say').value.trim(); if (t && !a.busy) talk(a, t, { private: true }); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
     $('stopTalk').onclick = () => a.abort?.abort();
+    // Indicators actions
+    const rs = routine?.stateFor?.(a);
+    const setMood = (upd) => { if (!rs) return; Object.assign(rs, upd); paintCard(); };
+    const sendTo = (type) => {
+      const rooms = [...house.rooms.values()].filter(r => r.slot.type === type);
+      const target = rooms[Math.floor(Math.random()*rooms.length)] || [...house.rooms.values()].find(r => r.slot.type === type);
+      if (target) { const spot = target.spots.find((s)=>!s.busy) || target.spots[0]; if (spot) { a.dwell = 20; a.goto(target, spot); toast(`${a.data.name} → ${target.label}`); paintCard(); } }
+    };
+    $('inspectRefresh') && ($('inspectRefresh').onclick = () => paintCard());
+    $('actRest') && ($('actRest').onclick = () => { setMood({ energy: Math.min(1, rs.energy+0.3), mood: 'rested' }); sendTo('studio'); });
+    $('actSocial') && ($('actSocial').onclick = () => { setMood({ sociability: Math.min(1, rs.sociability+0.3), mood: 'sociable' }); sendTo('breakroom'); });
+    $('actFocus') && ($('actFocus').onclick = () => { setMood({ focus: Math.min(1, rs.focus+0.3), mood: 'focused' }); sendTo('library'); });
+    $('actWander') && ($('actWander').onclick = () => { a.dwell = 0; a.next(); paintCard(); });
+    $('actSend') && ($('actSend').onclick = () => { const sel = ($('actRoom'))?.value; if (sel) sendTo(sel); });
+    $('actJournal') && ($('actJournal').onclick = () => { const note = prompt('Journal note for '+a.data.name+':'); if (note) { const st = routine?.stateFor?.(a); if (st) { st.journal = st.journal || []; st.journal.push({ day: new Date().toISOString().slice(0,10), text: note, phase: 'manual', ts: Date.now() }); saveJournal(a.data.id, st.journal); toast('Journal note added'); paintCard(); } } });
+    $('actClearJournal') && ($('actClearJournal').onclick = () => { if (confirm('Clear journal for '+a.data.name+'?')) { const st = routine?.stateFor?.(a); if (st) { st.journal=[]; clearJournal(a.data.id); paintCard(); } } });
+    $('actBoostAll') && ($('actBoostAll').onclick = () => { setMood({ energy: 1, sociability: 1, focus: 1, mood: 'energized', intention: 'socialize' }); a.dwell=30; toast('Boosted all!'); });
     wireLineButtons(c); wireMapping(c, d);
   }
   c.querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) }));
 }
+
 const agentRow = a => a ? `<button class="who" data-agent="${esc(a.data.id)}">${dot(a.data.provider)}<span><b>${esc(a.data.name)}</b><small>${esc(a.data.model)}</small></span></button>` : '';
 function paintLog(a) { const l = $('log'); if (!l || sel?.agent !== a) return; l.replaceChildren(...a.messages.map(m => { const p = document.createElement('div'); p.className = 'msg ' + m.role; p.textContent = m.content; if (m.action) { p.append(document.createElement('br')); const b = document.createElement('button'); b.type = 'button'; b.textContent = m.action.label; b.dataset.line = m.action.action; b.onclick = () => lineAction(m.action.action, a, b); p.append(b); } return p; })); if (a.busy && !a.partial) { const p = document.createElement('div'); p.className = 'msg assistant wait'; p.textContent = 'Thinking'; l.append(p); } else if (a.partial) { const p = document.createElement('div'); p.className = 'msg assistant'; p.textContent = a.partial; l.append(p); } l.scrollTop = l.scrollHeight; }
 function refurnish(r) {
