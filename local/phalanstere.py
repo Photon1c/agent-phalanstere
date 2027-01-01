@@ -68,7 +68,7 @@ def providers():
         "perplexity": {"kind": "openai", "base": env("PERPLEXITY_BASE_URL") or "https://api.perplexity.ai", "key": env("PERPLEXITY_API_KEY")},
         "cohere": {"kind": "openai", "base": env("COHERE_BASE_URL") or "https://api.cohere.ai/compatibility/v1", "key": env("COHERE_API_KEY")},
         "mistral": {"kind": "openai", "base": env("MISTRAL_BASE_URL") or "https://api.mistral.ai/v1", "key": env("MISTRAL_API_KEY")},
-        "beam": {"kind": "ollama", "base": ollama_url(), "key": ""},
+        "beam": {"kind": "beam", "base": ollama_url(), "key": "", "fallback_base": env("REFLECTION_BASE_URL") or "https://api.reflection.ai/openai/v1", "fallback_key": env("BEAM_API_KEY") or env("REFLECTION_API_KEY")},
         "xai": {"kind": "openai", "base": "https://api.x.ai/v1", "key": env("XAI_API_KEY")},
         "google": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "key": env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")},
         "nvidia": {"kind": "openai", "base": env("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1", "key": env("NVIDIA_API_KEY")},
@@ -171,6 +171,39 @@ def chat(p, model, system, messages, temperature, max_tokens):
                     if isinstance(c, dict) and "text" in c:
                         text += c.get("text", "")
         return text, out.get("model", model)
+
+    if p["kind"] == "beam":
+        # Primary: free local Ollama (e.g., llama3.2 or qwen2.5:7b as stand-in for Beam)
+        # Fallback: regular Reflection API https://api.reflection.ai/openai/v1
+        # Try Ollama first with a free local model
+        free_models = [model, "llama3.2", "qwen2.5:7b", "qwen3:0.6b"]
+        for free_model in free_models:
+            try:
+                body = {"model": free_model, "messages": ([{"role": "system", "content": system}] if system else []) + messages, "stream": False}
+                if temperature is not None:
+                    body["options"] = {"temperature": temperature}
+                out = call(p["base"] + "/api/chat", body)
+                txt = out.get("message", {}).get("content", "")
+                if txt:
+                    return txt, out.get("model", free_model) + " (free local)"
+            except Exception:
+                continue
+        # Fallback to Reflection API
+        try:
+            fb_base = p.get("fallback_base") or "https://api.reflection.ai/openai/v1"
+            fb_key = p.get("fallback_key") or p.get("key") or ""
+            if fb_key:
+                body = {"model": model if "Beam" in model or "beam" in model.lower() else "Beam-1.0-501B-A23B", "messages": ([{"role": "system", "content": system}] if system else []) + messages, "max_tokens": max_tokens, "stream": False}
+                if temperature is not None:
+                    body["temperature"] = temperature
+                out = call(fb_base.rstrip("/") + "/chat/completions", body, {"Authorization": f"Bearer {fb_key}"})
+                choices = out.get("choices") or [{}]
+                txt = (choices[0].get("message") or {}).get("content") or ""
+                return txt, out.get("model", model) + " (reflection API)"
+        except Exception as e:
+            # If fallback also fails, raise
+            pass
+        raise LineError(f"Beam free local models {free_models} not available and fallback {p.get('fallback_base')} failed. Pull llama3.2 or qwen2.5:7b via ollama pull.")
 
     if p["kind"] == "anthropic":
         body = {"model": model, "max_tokens": max_tokens, "messages": messages}
