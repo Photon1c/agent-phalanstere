@@ -144,3 +144,37 @@ test('relay sync enforces builder model-tier and session ceilings without breaki
   assert.equal((await L.syncBuilderUsageFromRelay(60)).blocked, 0);
   L.lines.relay = null;
 });
+
+test('basic run forces every resident onto the cheap route with no frontier fallback', () => {
+  L.lines.costFlags = {};
+  L.lines.relay = { providers: { deepseek: { ready: true }, ollama: { ready: true } } };
+  L.setBasicRun(true);
+  const clio = { data: { id: 'clio', name: 'Clio', provider: 'meta', model: 'muse-spark-1.1', role: 'scribe' } };
+  const r = L.route(clio.data);
+  assert.equal(r.ok, true);
+  assert.equal(r.basicRun, true);
+  assert.equal(r.provider, 'deepseek');
+  assert.equal(r.model, 'deepseek-flash');
+  // no frontier fallback even for muse-spark residents
+  const est = L.estimateCall(clio, [{ role: 'user', content: 'hi' }], 400);
+  assert.equal(est.known, true);
+  assert.ok(est.micros < 1000, 'basic run estimate stays in the cheap range');
+  // with no relay and no browser account, basic run refuses rather than falling back to frontier
+  L.lines.relay = null;
+  const refused = L.route(clio.data);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, 'basic_run_unavailable');
+  L.lines.relay = { providers: { deepseek: { ready: true }, ollama: { ready: true } } };
+  L.setBasicRun(false);
+  assert.equal(L.getBasicRun(), false);
+  L.lines.relay = null;
+});
+
+test('basic run stays off by default and normal routes are untouched', () => {
+  L.lines.basicRun = false;
+  L.lines.relay = { providers: { deepseek: { ready: true } } };
+  const r = L.route({ provider: 'deepseek', model: 'deepseek-chat', name: 'DeepSeek' });
+  assert.equal(r.basicRun, undefined);
+  assert.equal(r.ok, true);
+  L.lines.relay = null;
+});

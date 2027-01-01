@@ -34,7 +34,7 @@ PUBLIC = HERE.parent / "public"
 PRESETS = HERE / "presets"
 MAX_BODY = 2_000_000
 DRAIN_LIMIT = 10_000_000
-STATIC = re.compile(r"^/(index\.html|example-config\.json|js/(?:accounts/)?[\w.-]+\.js|vendor/[\w.-]+\.js)?$")
+STATIC = re.compile(r"^/(index\.html|example-config\.json|seed-memory\.json|seed-doc\.txt|js/(?:accounts/)?[\w.-]+\.js|vendor/[\w.-]+\.js)?$")
 
 
 def load_env(path):

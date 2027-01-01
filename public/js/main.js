@@ -612,15 +612,24 @@ function paintAsk() {
     box.append(' ', b); wireLineButtons(box);
   }
 }
-$('askAll').onclick = () => { cancelTour(); paintAsk(); $('assembly').showModal(); }; $('askWho').onchange = paintAsk; $('askClose').onclick = () => $('assembly').close();
+$('askAll').onclick = () => { cancelTour(); syncBasicRunToggle(); paintAsk(); $('assembly').showModal(); }; $('askWho').onchange = paintAsk; $('askClose').onclick = () => $('assembly').close();
 $('askText').addEventListener('input', paintAsk);
 $('assembly').addEventListener('close', () => { if ($('askGo').disabled) paintAsk(); });
-$('askWho').onchange = () => { $('basicRunToggle')?.click(); };
+// Basic Run toggle: force all residents onto cheapest/free models (docs/basic-run.md)
+function syncBasicRunToggle() { const cb = $('basicRunToggle'); if (cb) cb.checked = getBasicRun(); }
+$('basicRunToggle')?.addEventListener('change', e => {
+  setBasicRun(e.target.checked);
+  syncBasicRunToggle();
+  toast(e.target.checked
+    ? `Basic Run on: all residents answer on ${BASIC_RUN_ROUTE.provider}/${BASIC_RUN_ROUTE.model} (cheapest/free, no frontier fallback).`
+    : 'Basic Run off: residents use their usual providers.');
+  paintAsk();
+});
 $('askForm').onsubmit = async e => {
   // injected below by paintAskForm
   e.preventDefault(); const t = $('askText').value.trim(), { on } = askTargets(); if (!t || !on.length) return;
   if (imported && on.some(a => !roleAck.has(roleKey(a.data)))) { if (!(await ensureRoleAck(on[0]))) return; }
-  $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}${a.data.basicRun ? ' (Basic Run)' : ''}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
+  $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}${getBasicRun() ? ` → ${BASIC_RUN_ROUTE.provider}/${BASIC_RUN_ROUTE.model} (Basic Run)` : ''}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
   await Promise.all([0, 1, 2].map(async () => { while (q.length) { const [a, p] = q.shift(); p.textContent = 'Thinking'; const t0 = performance.now(), r = await talk(a, t); p.textContent = r.error || r.text; if (!r.error) { const s = document.createElement('small'); s.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; p.after(s); } } })); paintAsk();
 };
 
@@ -859,13 +868,6 @@ function paintCostBoard() {
     const box = out.querySelector('#builderDetailOut');
     if (box) { box.innerHTML = paintBuilderDetailHtml(); bindBuilderDetail(); }
     toast(r.available ? `OpenCode drill-down loaded for ${days} day${days === 1 ? '' : 's'}.` : ('Drill-down unavailable: ' + (r.error || 'start the local relay')));
-  });
-  out.querySelector('#basicRunToggle')?.addEventListener('click', async () => {
-    const on = !getBasicRun();
-    const onStr = on ? 'on' : 'off';
-    setBasicRun(on);
-    toast(`Basic Run ${onStr}: all residents forced onto cheapest/free routes.`);
-    paintCostBoard();  // re-render with new model tiers
   });
 
   out.querySelector('#capSave')?.addEventListener('click', () => {

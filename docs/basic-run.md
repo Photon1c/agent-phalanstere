@@ -1,6 +1,6 @@
 # Basic Run — Cheap/Free Model Override for the Whole House
 
-**Status:** Spec (January 1, 2027)
+**Status:** Implemented (January 1, 2027) — toggle lives in the Ask assembly dialog; wiring fix in `public/js/main.js` (the checkbox now binds `setBasicRun` and repaints the send button; the earlier version bound the listener to the wrong dialog, leaving Basic Run permanently off — root cause of the "only 8 residents" mystery). Relay `STATIC` whitelist now serves `seed-memory.json`/`seed-doc.txt` so the blackboard seeds on the local relay too.
 **Purpose:** Guarantee that Agent Phalanstère (and the synced Pixel Office view) can run a full-house meeting and daily routine **without the visitor worrying about cost overruns**, by overriding every resident's usual provider/model — including Clio/Muse and Zordon — with the cheapest or free local route.
 
 ## Principle
