@@ -190,7 +190,17 @@ function paintCard() {
         </div>
       </div>
     ` : '<p class="sub">Routine paused — enable autonomy to see live indicators (energy, sociability, focus, mood, intention, dwell).</p>';
-    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${indicators}${d.role ? `<p class="role">${esc(d.role)}</p>` : ''}${gate}
+    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${indicators}${d.role ? `<p class="role" id="roleDisplay">${esc(d.role)}</p>` : ''}${gate}
+      <div id="inlineEdit" style="margin:10px 0;padding:10px;background:var(--fill);border-radius:8px;border:1px dashed var(--line);">
+        <h4 style="margin:0 0 6px;font-size:12px;">✏️ Inline customize — rhythm pause, no new agents</h4>
+        <label class="f" style="margin:0;">Role (system prompt)<textarea id="editRole" rows="3" style="font-size:13px;">${esc(d.role||'')}</textarea></label>
+        <label class="f" style="margin:6px 0 0;">Temperature <span id="tempVal">${(d.temperature ?? 0.7).toFixed(1)}</span><input type="range" id="editTemp" min="0" max="2" step="0.1" value="${d.temperature ?? 0.7}" style="width:100%"></label>
+        <div class="row2" style="margin-top:8px;">
+          <button type="button" id="saveInline" class="main">Save role & temp (this session + draft)</button>
+          <button type="button" id="cancelInline" class="plain">Cancel</button>
+        </div>
+        <p class="sub" style="font-size:10px;margin-top:4px;">Saves to current agent and draft. Click Build in left panel to make it permanent (saved to localStorage). Temperature affects randomness: 0 precise, 1 balanced, 2 creative.</p>
+      </div>
       <div class="row2"><button id="goHome">See studio</button><button id="editGroup">Edit resident</button><button id="inspectRefresh" class="plain">↻ Refresh</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
       <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel">Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private · Board saves decisions</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
@@ -213,6 +223,30 @@ function paintCard() {
     $('actJournal') && ($('actJournal').onclick = () => { const note = prompt('Journal note for '+a.data.name+':'); if (note) { const st = routine?.stateFor?.(a); if (st) { st.journal = st.journal || []; st.journal.push({ day: new Date().toISOString().slice(0,10), text: note, phase: 'manual', ts: Date.now() }); saveJournal(a.data.id, st.journal); toast('Journal note added'); paintCard(); } } });
     $('actClearJournal') && ($('actClearJournal').onclick = () => { if (confirm('Clear journal for '+a.data.name+'?')) { const st = routine?.stateFor?.(a); if (st) { st.journal=[]; clearJournal(a.data.id); paintCard(); } } });
     $('actBoostAll') && ($('actBoostAll').onclick = () => { setMood({ energy: 1, sociability: 1, focus: 1, mood: 'energized', intention: 'socialize' }); a.dwell=30; toast('Boosted all!'); });
+    // Inline role & temperature editing (no new agents until rhythm established)
+    const roleEl = $('editRole'); const tempEl = $('editTemp'); const tempVal = $('tempVal');
+    if (tempEl && tempVal) tempEl.oninput = () => { tempVal.textContent = parseFloat(tempEl.value).toFixed(1); };
+    $('saveInline') && ($('saveInline').onclick = () => {
+      const newRole = roleEl ? roleEl.value.trim() : d.role;
+      const newTemp = tempEl ? parseFloat(tempEl.value) : d.temperature;
+      if (!newRole) { toast('Role cannot be empty'); return; }
+      // Update live agent
+      a.data.role = newRole;
+      a.data.temperature = Math.max(0, Math.min(2, newTemp));
+      // Update draft (group config) so Build makes it permanent
+      try {
+        const g = draft.agents[d.group];
+        if (g) { g.role = newRole; g.temperature = a.data.temperature; touch(); }
+      } catch {}
+      // Update display
+      const rd = $('roleDisplay'); if (rd) rd.textContent = newRole;
+      toast(`Saved ${a.data.name}: temp ${a.data.temperature.toFixed(1)}, role updated. Click Build to make permanent.`);
+      paintCard();
+    });
+    $('cancelInline') && ($('cancelInline').onclick = () => {
+      if (roleEl) roleEl.value = d.role || '';
+      if (tempEl) { tempEl.value = d.temperature ?? 0.7; if (tempVal) tempVal.textContent = (d.temperature ?? 0.7).toFixed(1); }
+    });
     // Sparkline for mood history
     try {
       const canvas = $('moodSpark');
