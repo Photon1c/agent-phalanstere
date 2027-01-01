@@ -170,7 +170,7 @@ function paintCard() {
         <div style="margin-top:8px;">
           <label class="f" style="margin:0;">📈 Mood history (last 20) — energy / sociability / focus</label>
           <canvas id="moodSpark" width="300" height="60" style="width:100%;height:60px;background:#1a1a2e;border-radius:6px;display:block;"></canvas>
-          <div id="moodLabels" style="display:flex;gap:8px;font-size:10px;opacity:0.7;margin-top:2px;"><span style="color:#2ebf5a">● energy</span><span style="color:#5a7dff">● social</span><span style="color:#8a2be2">● focus</span></div>
+          <div id="moodLabels" style="display:flex;gap:8px;font-size:10px;opacity:0.7;margin-top:2px;"><span style="color:#2ebf5a">● energy</span><span style="color:#5a7dff">● social</span><span style="color:#8a2be2">● focus</span><button type="button" id="exportMood" class="plain" style="margin-left:auto;font-size:10px;">⬇️ Export CSV</button></div>
           <div id="moodHistoryText" style="font-size:10px;opacity:0.6;max-height:60px;overflow-y:auto;margin-top:4px;">${(rstate.moodHistory||[]).slice(-10).reverse().map(h=>`${new Date(h.at).toLocaleTimeString()} ${esc(h.mood)} (${esc(h.intention||'')})`).join('<br>')}</div>
         </div>
         <div class="row2" style="margin-top:10px;">
@@ -233,6 +233,27 @@ function paintCard() {
     $('actJournal') && ($('actJournal').onclick = () => { const note = prompt('Journal note for '+a.data.name+':'); if (note) { const st = routine?.stateFor?.(a); if (st) { st.journal = st.journal || []; st.journal.push({ day: new Date().toISOString().slice(0,10), text: note, phase: 'manual', ts: Date.now() }); saveJournal(a.data.id, st.journal); toast('Journal note added'); paintCard(); } } });
     $('actClearJournal') && ($('actClearJournal').onclick = () => { if (confirm('Clear journal for '+a.data.name+'?')) { const st = routine?.stateFor?.(a); if (st) { st.journal=[]; clearJournal(a.data.id); paintCard(); } } });
     $('actBoostAll') && ($('actBoostAll').onclick = () => { setMood({ energy: 1, sociability: 1, focus: 1, mood: 'energized', intention: 'socialize' }); a.dwell=30; toast('Boosted all!'); });
+    $('exportMood') && ($('exportMood').onclick = () => {
+      const hist = rstate.moodHistory || [];
+      if (!hist.length) { toast('No mood history yet'); return; }
+      const header = 'at,iso,mood,intention,energy,sociability,focus,targetType';
+      const rows = hist.map(h => {
+        const iso = new Date(h.at).toISOString();
+        const at = h.at;
+        const mood = (h.mood||'').replace(/,/g,';');
+        const intent = (h.intention||'').replace(/,/g,';');
+        return `${at},${iso},${mood},${intent},${(h.energy||0).toFixed(3)},${(h.sociability||0).toFixed(3)},${(h.focus||0).toFixed(3)},${h.targetType||''}`;
+      });
+      const csv = [header, ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const aEl = document.createElement('a');
+      aEl.href = url;
+      aEl.download = `${a.data.name}-mood-history-${new Date().toISOString().slice(0,10)}.csv`;
+      aEl.click();
+      URL.revokeObjectURL(url);
+      toast('Exported mood history CSV ('+hist.length+' rows)');
+    });
     // Inline role & temperature editing (no new agents until rhythm established)
     const roleEl = $('editRole'); const tempEl = $('editTemp'); const tempVal = $('tempVal');
     if (tempEl && tempVal) tempEl.oninput = () => { tempVal.textContent = parseFloat(tempEl.value).toFixed(1); };
