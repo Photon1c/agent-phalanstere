@@ -24,6 +24,7 @@ export const lines = {
   relay: null, sample: null, db: null, downloads: null, models: {},
   accounts: {}, openrouterModels: [], openrouterModelsError: null,
   spendMicros: 0, calls: 0, unpriced: 0, notice: null, lastUsed: {},
+  log: [], // recent call records for cost dashboard/terminal
 };
 const KEY = 'phalanstere.presets.v1';
 const MAP_KEY = 'phalanstere.openrouter.models.v1';
@@ -413,34 +414,80 @@ export async function models(p) {
 
 function estimateTokens(text) { return Math.max(1, Math.ceil(String(text || '').length / 4)); }
 
+const MUSE_RATES = { // USD per 1M tokens, estimate per docs/cost-control.md
+  'muse-spark-1.1': { promptPerM: 1.25, cachedPromptPerM: 0.15, completionPerM: 4.25, label: 'Muse Spark estimate' },
+};
+
 function pricingFor(account, model) {
   let rec = null;
   if (account === 'openrouter') rec = lines.openrouterModels.find(m => m.id === model) || null;
   if (account === 'opencode') rec = opencodeModelsCache.find(m => m.id === model) || null;
+  if ((!rec || rec.promptPerM == null || rec.completionPerM == null) && (account === 'meta' || String(model||'').startsWith('muse-'))) {
+    const muse = MUSE_RATES[model] || MUSE_RATES['muse-spark-1.1'];
+    return { promptPerM: muse.promptPerM, cachedPromptPerM: muse.cachedPromptPerM, completionPerM: muse.completionPerM, estimated: true, label: muse.label };
+  }
   if (!rec || rec.promptPerM == null || rec.completionPerM == null) return null;
-  return { promptPerM: rec.promptPerM, completionPerM: rec.completionPerM };
+  return { promptPerM: rec.promptPerM, completionPerM: rec.completionPerM, cachedPromptPerM: rec.cachedPromptPerM ?? 0, estimated: false };
 }
 
 function recordUsage(agent, r, out, messages, system) {
   let micros = 0, known = false;
+  let inputTokens = Number.isFinite(out.inputTokens) ? out.inputTokens : null;
+  let outputTokens = Number.isFinite(out.outputTokens) ? out.outputTokens : null;
+  let cachedInputTokens = Number.isFinite(out.cachedInputTokens) ? out.cachedInputTokens : (Number.isFinite(out.inputTokensDetails?.cached_tokens) ? out.inputTokensDetails.cached_tokens : null);
+  let estimated = false;
   if (Number.isFinite(out.costUsd)) {
     micros = Math.round(out.costUsd * 1e6); known = true;
   } else {
     const price = pricingFor(r.account, r.model);
     if (price) {
       const chars = (system?.length || 0) + (messages || []).reduce((s, m) => s + String(m.content || '').length, 0);
-      const inp = Number.isFinite(out.inputTokens) ? out.inputTokens : estimateTokens(' '.repeat(chars));
-      const outp = Number.isFinite(out.outputTokens) ? out.outputTokens : estimateTokens(out.text || '');
-      micros = Math.round(inp * price.promptPerM + outp * price.completionPerM);
+      const inp = inputTokens ?? estimateTokens(' '.repeat(chars));
+      const outp = outputTokens ?? estimateTokens(out.text || '');
+      const cached = Math.max(0, Math.min(inp, cachedInputTokens ?? 0));
+      if (inputTokens == null) inputTokens = inp;
+      if (outputTokens == null) outputTokens = outp;
+      if (cachedInputTokens == null && out.cachedInputTokens == null) cachedInputTokens = cached;
+      const billableInp = Math.max(0, inp - cached);
+      micros = Math.round(billableInp * price.promptPerM + cached * (price.cachedPromptPerM ?? price.promptPerM) + outp * price.completionPerM);
       known = true;
+      estimated = !!price.estimated;
     }
   }
+  const rec = { at: Date.now(), agentId: agent.data.id, name: agent.data.name || agent.data.id, provider: agent.data.provider, model: r.model || agent.data.model, via: r.via, account: r.account, micros, known, estimated, inputTokens, outputTokens, cachedInputTokens };
   lines.calls++;
   lines.spendMicros += micros;
   if (!known) lines.unpriced = (lines.unpriced || 0) + 1;
-  lines.lastUsed[agent.data.id] = { via: r.via, account: r.account, model: r.model, micros, known, inputTokens: out.inputTokens ?? null, outputTokens: out.outputTokens ?? null, at: Date.now() };
+  lines.lastUsed[agent.data.id] = rec;
+  lines.log = (lines.log || []).concat([rec]).slice(-200);
+  try { console.info('[phalanstere cost]', rec.name, rec.model, known ? ('$' + (micros/1e6).toFixed(6)) : 'n/a', 'in=', inputTokens, 'cached=', cachedInputTokens, 'out=', outputTokens, estimated ? '(estimate)' : ''); } catch {}
   notifySpend();
   return known ? micros : 0;
+}
+
+export function costSummary(agents = []) {
+  const log = lines.log || [];
+  const now = Date.now();
+  const dayAgo = now - 24*3600*1000;
+  const monthAgo = now - 30*24*3600*1000;
+  const sum = (arr) => arr.reduce((s,r)=>s + (r.known ? r.micros : 0), 0);
+  const byAgent = agents.map(a => {
+    const mine = log.filter(r => r.agentId === a.data.id);
+    const last = lines.lastUsed[a.data.id];
+    return { id: a.data.id, name: a.data.name, provider: a.data.provider, model: a.data.model,
+      calls: mine.length, micros: sum(mine), dayMicros: sum(mine.filter(r=>r.at>=dayAgo)), monthMicros: sum(mine.filter(r=>r.at>=monthAgo)),
+      inputTokens: mine.reduce((s,r)=>s+(r.inputTokens||0),0), outputTokens: mine.reduce((s,r)=>s+(r.outputTokens||0),0), cachedInputTokens: mine.reduce((s,r)=>s+(r.cachedInputTokens||0),0),
+      last };
+  }).filter(x => x.calls > 0 || x.last);
+  const byProvider = {};
+  for (const r of log) {
+    const k = r.provider || 'unknown';
+    byProvider[k] = byProvider[k] || { provider: k, calls: 0, micros: 0, known: true, dayMicros: 0, monthMicros: 0 };
+    byProvider[k].calls += 1;
+    if (r.known) { byProvider[k].micros += r.micros; if (r.at>=dayAgo) byProvider[k].dayMicros += r.micros; if (r.at>=monthAgo) byProvider[k].monthMicros += r.micros; }
+    else byProvider[k].known = false;
+  }
+  return { calls: lines.calls || 0, micros: lines.spendMicros || 0, unpriced: lines.unpriced || 0, dayMicros: sum(log.filter(r=>r.at>=dayAgo)), monthMicros: sum(log.filter(r=>r.at>=monthAgo)), byAgent, byProvider: Object.values(byProvider), log: log.slice().reverse() };
 }
 
 export async function ask(agent, history, onText, signal) {

@@ -9,7 +9,7 @@ import { Sky } from './sky.js';
 import {
   lines, connect, route, models, ask, listPresets, savePreset, deletePreset, presetHome, download,
   connectAccount, disconnectAccount, setRemember, refreshAccount, openRouterMapping, saveOpenRouterMapping,
-  rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD,
+  rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary,
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
@@ -606,7 +606,118 @@ function paintSpend() {
   const el = $('spend'); if (!el) return;
   const calls = lines.calls || 0, unpriced = lines.unpriced || 0;
   el.textContent = calls ? `This visit: ${unpriced ? 'from ' : ''}${formatUSD(lines.spendMicros)} · ${calls} call${calls === 1 ? '' : 's'}` : 'This visit: $0.00';
-  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged.' : 'Estimated spend for this visit. Only connected accounts are charged.';
+  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged.' : 'Estimated spend for this visit. Only connected accounts are charged. Click for cost dashboard.';
+  paintCostBoard();
+}
+
+function getCostCaps() {
+  try { const raw = JSON.parse(localStorage.getItem('phalanstere.costCaps') || '{}'); return {
+    residentDailyUsd: Number(raw.residentDailyUsd ?? 1.00),
+    residentMonthlyUsd: Number(raw.residentMonthlyUsd ?? 5.00),
+    builderDailyUsd: Number(raw.builderDailyUsd ?? 2.00),
+    builderMonthlyUsd: Number(raw.builderMonthlyUsd ?? 10.00),
+  }; } catch { return { residentDailyUsd:1, residentMonthlyUsd:5, builderDailyUsd:2, builderMonthlyUsd:10 }; }
+}
+function setCostCaps(next) { localStorage.setItem('phalanstere.costCaps', JSON.stringify(next)); }
+
+function capBar(label, usedMicros, capUsd) {
+  const capMicros = Math.max(0, Number(capUsd)||0) * 1e6;
+  const pct = capMicros > 0 ? Math.min(999, (usedMicros / capMicros) * 100) : 0;
+  const warn = pct >= 100 ? 'over' : pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
+  const color = warn==='over'||warn==='danger' ? '#d35d6e' : warn==='warn' ? '#d3a43a' : '#54b37a';
+  return `<div class="cap-row"><div class="cap-label">${esc(label)} <small>${formatUSD(usedMicros)} / $${capUsd.toFixed(2)} (${pct.toFixed(0)}%)</small></div><div class="cap-track"><div class="cap-fill" style="width:${Math.min(100,pct)}%;background:${color}"></div></div></div>`;
+}
+
+function paintCostBoard() {
+  const out = $('costOut'); if (!out) return;
+  const s = costSummary(house.agents || []);
+  const rows = (s.byAgent || []).sort((a,b)=>b.micros-a.micros);
+  const muse = rows.find(r => (r.name||'').toLowerCase() === 'muse' || (r.name||'').toLowerCase() === 'clio');
+  const zordon = rows.find(r => (r.name||'').toLowerCase() === 'zordon');
+  const caps = getCostCaps();
+  const residentDay = s.dayMicros || 0;
+  const residentMonth = s.monthMicros || 0;
+  // Builder/OpenCode usage is tracked outside phalanstere (this app only sees resident LLM calls).
+  const builderDay = 0, builderMonth = 0;
+
+  const head = `<div class="cost-kpis">
+    <span><b>${s.calls}</b> resident calls</span>
+    <span><b>${s.unpriced ? 'from ' : ''}${formatUSD(s.micros)}</b> resident total (visit)</span>
+    <span><b>${muse ? formatUSD(muse.micros) : '$0.00'}</b> Clio/Muse</span>
+    <span><b>${zordon ? formatUSD(zordon.micros) : '$0.00'}</b> Zordon</span>
+    <span><b>$0.00</b> Builder/OpenCode (separate)</span>
+  </div>
+  <p class="sub">Rates: Muse Spark estimate $1.25/M input, $0.15/M cached input, $4.25/M output (used when provider does not return billed cost). Muse Code flat $5/month is separate from metered API usage. No API keys or billing credentials are shown/exported.</p>`;
+
+  const capsHtml = `<div class="caps">
+    ${capBar('Residents daily', residentDay, caps.residentDailyUsd)}
+    ${capBar('Residents monthly (30d)', residentMonth, caps.residentMonthlyUsd)}
+    ${capBar('Builder/OpenCode daily (external)', builderDay, caps.builderDailyUsd)}
+    ${capBar('Builder/OpenCode monthly (external)', builderMonth, caps.builderMonthlyUsd)}
+    <details class="cost-caps-edit"><summary>Edit caps</summary>
+      <div class="cap-edit-grid">
+        <label>Resident daily $<input id="capResDay" type="number" min="0" step="0.25" value="${caps.residentDailyUsd}"></label>
+        <label>Resident monthly $<input id="capResMonth" type="number" min="0" step="0.5" value="${caps.residentMonthlyUsd}"></label>
+        <label>Builder daily $<input id="capBldDay" type="number" min="0" step="0.25" value="${caps.builderDailyUsd}"></label>
+        <label>Builder monthly $<input id="capBldMonth" type="number" min="0" step="0.5" value="${caps.builderMonthlyUsd}"></label>
+        <button type="button" id="capSave" class="ghost">Save caps</button>
+      </div>
+      <p class="sub">Caps are local-only warnings (50/80/100%). Builder/OpenCode actual usage is tracked by OpenCode; this panel keeps it as a separate line item and never folds it into Clio/Zordon.</p>
+    </details>
+  </div>`;
+
+  const table = rows.length ? `<table class="cost-table"><thead><tr><th>Resident</th><th>Provider</th><th>Model</th><th>Calls</th><th>In tok</th><th>Cached</th><th>Out tok</th><th>Est. cost</th><th>Day / 30d</th><th>Last</th></tr></thead><tbody>${
+    rows.map(r => `<tr class="${(r.name||'').toLowerCase()==='clio'||(r.name||'').toLowerCase()==='muse'||(r.name||'').toLowerCase()==='zordon' ? 'cost-hl' : ''}"><td>${esc(r.name||'?')}</td><td>${esc(r.provider||'')}</td><td>${esc((r.last?.model||r.model||'')+'')}</td><td>${r.calls}</td><td>${r.inputTokens||0}</td><td>${r.cachedInputTokens||0}</td><td>${r.outputTokens||0}</td><td>${formatUSD(r.micros)}</td><td>${formatUSD(r.dayMicros||0)} / ${formatUSD(r.monthMicros||0)}</td><td>${r.last ? (r.last.known?formatUSD(r.last.micros):'n/a') : '—'}</td></tr>`).join('')
+  }</tbody></table>` : '<p class="sub">No resident LLM calls recorded yet. Ask a resident or start a meeting to see Muse/Clio cost.</p>';
+
+  const recent = (s.log || []).slice(0, 12);
+  const log = recent.length ? `<details class="cost-log"><summary>Recent resident calls (${recent.length})</summary><pre>${esc(recent.map(r => `${new Date(r.at).toLocaleTimeString()}  ${(r.name||'').padEnd(10)} ${String(r.provider||'').padEnd(10)} ${String(r.model||'').padEnd(24)} ${(r.known?formatUSD(r.micros):'n/a').padEnd(10)} in:${r.inputTokens ?? '-'} cached:${r.cachedInputTokens ?? '-'} out:${r.outputTokens ?? '-'}${r.estimated?' est':''}`).join('\n'))}</pre></details>` : '';
+  const term = `<details class="cost-log"><summary>Terminal / ledger view</summary><pre>${esc([
+    '# phalanstere cost ledger (resident-only; builder/opencode separate)',
+    `visit_total=${formatUSD(s.micros)} calls=${s.calls} unpriced=${s.unpriced}`,
+    `day_total=${formatUSD(s.dayMicros||0)} month_30d=${formatUSD(s.monthMicros||0)}`,
+    `clio_muse=${muse?formatUSD(muse.micros):'$0.00'} zordon=${zordon?formatUSD(zordon.micros):'$0.00'} builder_opencode=$0.00(separate)`,
+    '---',
+    ...rows.map(r => `${(r.name||'').padEnd(10)} provider=${(r.provider||'').padEnd(10)} model=${(r.last?.model||r.model||'').padEnd(24)} calls=${String(r.calls).padEnd(3)} in=${r.inputTokens||0} cached=${r.cachedInputTokens||0} out=${r.outputTokens||0} cost=${formatUSD(r.micros)} day=${formatUSD(r.dayMicros||0)} month=${formatUSD(r.monthMicros||0)}`)
+  ].join('\n'))}</pre></details>`;
+  out.innerHTML = head + capsHtml + table + log + term;
+
+  // wire caps editor
+  out.querySelector('#capSave')?.addEventListener('click', () => {
+    const next = {
+      residentDailyUsd: Number(out.querySelector('#capResDay')?.value || 0),
+      residentMonthlyUsd: Number(out.querySelector('#capResMonth')?.value || 0),
+      builderDailyUsd: Number(out.querySelector('#capBldDay')?.value || 0),
+      builderMonthlyUsd: Number(out.querySelector('#capBldMonth')?.value || 0),
+    };
+    setCostCaps(next);
+    paintCostBoard();
+    toast('Cost caps saved (local only).');
+  });
+}
+
+function resetSpendMeter() {
+  lines.spendMicros = 0; lines.calls = 0; lines.unpriced = 0; lines.lastUsed = {}; lines.log = [];
+  paintSpend();
+  toast('Cost meter reset for this visit.');
+}
+
+function exportCostCsv() {
+  const rows = [['time','resident','provider','model','account','via','known','micros','usd_est','input_tokens','output_tokens']];
+  for (const r of (lines.log || [])) {
+    rows.push([new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.outputTokens ?? '']);
+  }
+  const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `phalanstere-cost-ledger-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function toggleCostBoard() {
+  const d = $('costBoard'); if (!d) return;
+  if (d.open) d.close(); else { paintCostBoard(); d.showModal(); }
 }
 
 /* ---------- meeting room (F6) ---------- */
@@ -903,6 +1014,11 @@ const _dc = $('docClear'); if (_dc) _dc.onclick = () => { if (!confirm('Clear sh
 function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
 $('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
 $('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
+
+  $('spend').onclick = toggleCostBoard;
+  $('costClose')?.addEventListener('click', () => $('costBoard').close());
+  $('costReset')?.addEventListener('click', resetSpendMeter);
+  $('costExport')?.addEventListener('click', exportCostCsv);
 $('autonomy').onclick = toggleAutonomy;
 $('muteInitiated').onclick = toggleMuteInitiated;
 $('tourSkip').onclick = () => { cancelTour(); select(null); overview(false, .8); };
