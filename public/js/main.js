@@ -18,6 +18,7 @@ import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
 import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal, dailyScheduleForAgent } from './routine.js';
 import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
+import { buildHouseLedger, renderHouseLedgerHtml } from './cost-panel.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
 const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -624,6 +625,7 @@ $('basicRunToggle')?.addEventListener('change', e => {
     ? `Basic Run on: all residents answer on ${BASIC_RUN_ROUTE.provider}/${BASIC_RUN_ROUTE.model} (cheapest/free, no frontier fallback).`
     : 'Basic Run off: residents use their usual providers.');
   paintAsk();
+  paintCostBoard();
 });
 $('askForm').onsubmit = async e => {
   // injected below by paintAskForm
@@ -658,7 +660,7 @@ function paintSpend() {
   el.textContent = calls || b
     ? `This visit: ${unpriced ? 'from ' : ''}${formatUSD(lines.spendMicros)} · ${calls} call${calls === 1 ? '' : 's'}${b ? ` · builder ${b}` : ''}`
     : 'This visit: $0.00';
-  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged. Click for cost dashboard.' : 'Estimated spend for this visit. Only connected accounts are charged. Click for cost dashboard.';
+  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged. Click for House Ledger.' : 'Estimated spend for this visit. Only connected accounts are charged. Click for House Ledger.';
   // Threshold alerts (resident + builder). Safe: no keys/credentials.
   try { maybeCostAlerts(costSummary(house.agents || []), getCostCaps()); } catch { /* no-op */ }
   paintCostBoard();
@@ -683,6 +685,9 @@ function capBar(label, usedMicros, capUsd) {
 }
 
 let builderDetailHour = '';
+let ledgerWindow = 'all';
+let ledgerScale = 'linear';
+let ledgerHour = '';
 
 function builderTierBadge(model, provider = '') {
   const tier = builderModelTier(model, provider);
@@ -762,64 +767,51 @@ function maybeCostAlerts(s, caps) {
 function paintCostBoard() {
   const out = $('costOut'); if (!out) return;
   const s = costSummary(house.agents || []);
-  const rows = (s.byAgent || []).sort((a,b)=>b.micros-a.micros);
-  const muse = rows.find(r => (r.name||'').toLowerCase() === 'muse' || (r.name||'').toLowerCase() === 'clio');
-  const zordon = rows.find(r => (r.name||'').toLowerCase() === 'zordon');
   const caps = getCostCaps();
-  const residentDay = s.dayMicros || 0;
-  const residentMonth = s.monthMicros || 0;
-  const builderDay = s.builder?.dayMicros || 0;
-  const builderMonth = s.builder?.monthMicros || 0;
-  const builderMicros = s.builder?.micros || 0;
-
-  const head = `<div class="cost-kpis">
-    <span><b>${s.calls}</b> resident calls</span>
-    <span><b>${s.unpriced ? 'from ' : ''}${formatUSD(s.micros)}</b> resident total (visit)</span>
-    <span><b>${muse ? formatUSD(muse.micros) : '$0.00'}</b> Clio/Muse</span>
-    <span><b>${zordon ? formatUSD(zordon.micros) : '$0.00'}</b> Zordon</span>
-    <span><b>${formatUSD(builderMicros)}</b> Builder/OpenCode (separate)</span>
-  </div>
-  <p class="sub">Rates: Muse Spark estimate $1.25/M input, $0.15/M cached input, $4.25/M output (used when provider does not return billed cost). Muse Code flat $5/month is separate from metered API usage. No API keys or billing credentials are shown/exported.</p>`;
-
-  const capsHtml = `<div class="caps">
-    ${capBar('Residents daily', residentDay, caps.residentDailyUsd)}
-    ${capBar('Residents monthly (30d)', residentMonth, caps.residentMonthlyUsd)}
-    ${capBar('Builder/OpenCode daily', builderDay, caps.builderDailyUsd)}
-    ${capBar('Builder/OpenCode monthly (30d)', builderMonth, caps.builderMonthlyUsd)}
-    <details class="cost-caps-edit"><summary>Edit caps / add builder entry</summary>
-      <div class="cap-edit-grid">
-        <label>Resident daily $<input id="capResDay" type="number" min="0" step="0.25" value="${caps.residentDailyUsd}"></label>
-        <label>Resident monthly $<input id="capResMonth" type="number" min="0" step="0.5" value="${caps.residentMonthlyUsd}"></label>
-        <label>Builder daily $<input id="capBldDay" type="number" min="0" step="0.25" value="${caps.builderDailyUsd}"></label>
-        <label>Builder monthly $<input id="capBldMonth" type="number" min="0" step="0.5" value="${caps.builderMonthlyUsd}"></label>
-        <button type="button" id="capSave" class="ghost">Save caps</button>
-      </div>
-      <p class="sub">Caps are local-only warnings (50/80/100%). Builder/OpenCode usage is tracked separately and never folded into Clio/Zordon.</p>
-      <div class="cap-edit-grid" style="margin-top:10px">
-        <label>Builder task/handoff<input id="bTask" placeholder="OpenCode task name"></label>
-        <label>Model<input id="bModel" placeholder="model id"></label>
-        <label>Input tokens<input id="bIn" type="number" min="0" step="1" value="0"></label>
-        <label>Cached input tokens<input id="bCached" type="number" min="0" step="1" value="0"></label>
-        <label>Output tokens<input id="bOut" type="number" min="0" step="1" value="0"></label>
-        <label>Actual cost USD (optional)<input id="bUsd" type="number" min="0" step="0.000001" placeholder="leave blank for estimate"></label>
-        <button type="button" id="bAdd" class="ghost">Add builder/OpenCode entry</button>
-      </div>
-      <p class="sub">Use this for manual/imported OpenCode builder usage. Actual billed amount wins when provided; otherwise estimate uses provided rates/default Muse-style rates and is labeled estimate.</p>
-    </details>
-  </div>`;
-
-  const table = rows.length ? `<table class="cost-table"><thead><tr><th>Resident</th><th>Provider</th><th>Model</th><th>Calls</th><th>In tok</th><th>Cached</th><th>Out tok</th><th>Est. cost</th><th>Day / 30d</th><th>Last</th></tr></thead><tbody>${
-    rows.map(r => `<tr class="${(r.name||'').toLowerCase()==='clio'||(r.name||'').toLowerCase()==='muse'||(r.name||'').toLowerCase()==='zordon' ? 'cost-hl' : ''}"><td>${esc(r.name||'?')}</td><td>${esc(r.provider||'')}</td><td>${esc((r.last?.model||r.model||'')+'')}</td><td>${r.calls}</td><td>${r.inputTokens||0}</td><td>${r.cachedInputTokens||0}</td><td>${r.outputTokens||0}</td><td>${formatUSD(r.micros)}</td><td>${formatUSD(r.dayMicros||0)} / ${formatUSD(r.monthMicros||0)}</td><td>${r.last ? (r.last.known?formatUSD(r.last.micros):'n/a') : '—'}</td></tr>`).join('')
-  }</tbody></table>` : '<p class="sub">No resident LLM calls recorded yet. Ask a resident or start a meeting to see Muse/Clio cost.</p>';
-
   const bState = builderHardCapState(caps);
   const bp = getBuilderPolicy();
   const tierState = builderTierApprovalState();
+  const ledger = buildHouseLedger({
+    residentLog: lines.log || [],
+    builderLog: lines.builderLog || [],
+    builderDetail: lines.builderDetail,
+    window: ledgerWindow,
+    hour: ledgerHour,
+    scale: ledgerScale,
+    caps,
+    basicRun: getBasicRun(),
+    basicRunRoute: BASIC_RUN_ROUTE,
+    policy: bp,
+    tierApproved: tierState.approved,
+  });
+
+  const ledgerHtml = renderHouseLedgerHtml(ledger);
+
+  const capsEditHtml = `<details class="cost-log cost-caps-edit"><summary>Edit caps &amp; log manual builder entry</summary>
+    <div class="cap-edit-grid">
+      <label>Resident daily $<input id="capResDay" type="number" min="0" step="0.25" value="${caps.residentDailyUsd}"></label>
+      <label>Resident monthly $<input id="capResMonth" type="number" min="0" step="0.5" value="${caps.residentMonthlyUsd}"></label>
+      <label>Builder daily $<input id="capBldDay" type="number" min="0" step="0.25" value="${caps.builderDailyUsd}"></label>
+      <label>Builder monthly $<input id="capBldMonth" type="number" min="0" step="0.5" value="${caps.builderMonthlyUsd}"></label>
+      <button type="button" id="capSave" class="ghost">Save caps</button>
+    </div>
+    <p class="sub">Caps are local-only warnings (50/80/100%). Builder/OpenCode usage is tracked separately and never merged with residents.</p>
+    <div class="cap-edit-grid" style="margin-top:10px">
+      <label>Builder task/handoff<input id="bTask" placeholder="OpenCode task name"></label>
+      <label>Model<input id="bModel" placeholder="model id"></label>
+      <label>Input tokens<input id="bIn" type="number" min="0" step="1" value="0"></label>
+      <label>Cached input tokens<input id="bCached" type="number" min="0" step="1" value="0"></label>
+      <label>Output tokens<input id="bOut" type="number" min="0" step="1" value="0"></label>
+      <label>Actual cost USD (optional)<input id="bUsd" type="number" min="0" step="0.000001" placeholder="leave blank for estimate"></label>
+      <button type="button" id="bAdd" class="ghost">Add builder/OpenCode entry</button>
+    </div>
+    <p class="sub">Use this for manual/imported OpenCode builder usage. Actual billed amount wins when provided; otherwise estimate uses provided rates/default Muse-style rates and is labeled estimate.</p>
+  </details>`;
+
   const violationCount = (s.builder?.log || []).filter(r => (r.violations || builderPolicyCheck(r).reasons).length).length;
-  const builderRows = (s.builder?.log || []).slice(0,8);
-  const parseList = v => String(v || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+  const builderRows = (s.builder?.log || []).slice(0, 8);
   const policyPanel = `<details class="cost-log"><summary>Builder model-tier policy (free/cheap only)</summary>
-    <p class="sub">Invite OpenCode only through free or cheap models; premier frontier tiers (e.g. <code>meta/muse-spark-1.1</code>) are blocked from Phalanstère's builder ledger unless explicitly approved. Resident Clio/Zordon calls on Muse Spark are governed separately and unaffected. This gates the page, presets and local relay ingestion; hard-blocking the external OpenCode CLI requires an OpenCode-side hook (<code>docs/builder-model-policy.md</code>).</p>
+    <p class="sub">Invite OpenCode only through free or cheap models; premier frontier tiers (e.g. <code>meta/muse-spark-1.1</code>) are blocked from Phalanstère's builder ledger unless explicitly approved. Resident calls are governed separately and unaffected. This gates the page, presets and local relay ingestion; hard-blocking the external OpenCode CLI requires an OpenCode-side hook (<code>docs/builder-model-policy.md</code>).</p>
     <div class="bar" style="margin:6px 0 8px">
       <label><input type="checkbox" id="bpEnforce"${bp.enforce ? ' checked' : ''}> Enforce allow/block and ceilings</label>
       <label>Max manual entry $<input id="bpCall" type="number" min="0" step="0.01" value="${bp.maxCallUsd}" style="width:70px"></label>
@@ -834,8 +826,8 @@ function paintCostBoard() {
     </div>
     <p class="sub">Current tier: ${bp.enforce ? (tierState.approved ? '<b style="color:#d3a43a">Enforced (exception approved)</b>' : '<b style="color:#54b37a">Enforced — free/cheap only</b>') : '<b style="color:#d3a43a">Advisory (enforcement off)</b>'}. Ledger tier violations recorded: ${violationCount}.</p>
   </details>`;
-  const builder = `<details class="cost-log" ${builderRows.length?'open':''}><summary>Builder/OpenCode ledger (${s.builder?.calls||0} entries, separate)</summary>
-    <p class="sub">Builder status: ${bState.paused ? '<b style="color:#d35d6e">PAUSED at hard cap (approval required)</b>' : bState.over ? '<b style="color:#d3a43a">Over hard cap (approved)</b>' : '<b style="color:#54b37a">Within caps</b>'} · Model tier: ${bp.enforce ? (tierState.approved ? '<b style="color:#d3a43a">exception approved</b>' : '<b style="color:#54b37a">free/cheap only</b>') : 'advisory'} · ${violationCount} violation${violationCount === 1 ? '' : 's'}. Builder usage is never folded into Clio/Zordon.</p>
+  const builder = `<details class="cost-log"><summary>Builder/OpenCode sessions &amp; policy controls (${s.builder?.calls || 0} entries, separate)</summary>
+    <p class="sub">Builder status: ${bState.paused ? '<b style="color:#d35d6e">PAUSED at hard cap (approval required)</b>' : bState.over ? '<b style="color:#d3a43a">Over hard cap (approved)</b>' : '<b style="color:#54b37a">Within caps</b>'} · Model tier: ${bp.enforce ? (tierState.approved ? '<b style="color:#d3a43a">exception approved</b>' : '<b style="color:#54b37a">free/cheap only</b>') : 'advisory'} · ${violationCount} violation${violationCount === 1 ? '' : 's'}. Builder usage is never merged with residents.</p>
     <div class="bar" style="margin:6px 0 8px">
       <button type="button" id="bSync" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808 for OpenCode ingestion"' : ''}>Sync OpenCode sessions</button>
       <button type="button" id="bApprove" class="ghost"${!bState.over || bState.approved ? ' disabled' : ''}>Approve builder over hard cap</button>
@@ -843,37 +835,48 @@ function paintCostBoard() {
     </div>
     ${policyPanel}
     ${
-    builderRows.length ? `<table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model / tier</th><th>In</th><th>Cached</th><th>Out</th><th>Cost</th></tr></thead><tbody>${builderRows.map(r=>`<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.task||'')}</td><td>${esc(r.model||'')} ${builderTierBadge(r.model, r.provider)}${(r.violations||[]).length ? ' <small style="color:#d35d6e">'+esc(r.violations.join(','))+'</small>' : ''}</td><td>${r.inputTokens??'-'}</td><td>${r.cachedInputTokens??'-'}</td><td>${r.outputTokens??'-'}</td><td>${r.known?formatUSD(r.micros):'n/a'}${r.estimated?' est':''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">No builder/OpenCode usage recorded yet. Add a manual/imported entry below to keep it separate from residents.</p>'
+    builderRows.length ? `<table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model / tier</th><th>In</th><th>Cached</th><th>Out</th><th>Cost</th></tr></thead><tbody>${builderRows.map(r => `<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.task || '')}</td><td>${esc(r.model || '')} ${builderTierBadge(r.model, r.provider)}${(r.violations || []).length ? ' <small style="color:#d35d6e">' + esc(r.violations.join(',')) + '</small>' : ''}</td><td>${r.inputTokens ?? '-'}</td><td>${r.cachedInputTokens ?? '-'}</td><td>${r.outputTokens ?? '-'}</td><td>${r.known ? formatUSD(r.micros) : 'n/a'}${r.estimated ? ' est' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">No builder/OpenCode usage recorded yet. Sync OpenCode sessions or log an entry above.</p>'
   }</details>`;
 
-  const recent = (s.log || []).slice(0, 12);
-  const log = recent.length ? `<details class="cost-log"><summary>Recent resident calls (${recent.length})</summary><pre>${esc(recent.map(r => `${new Date(r.at).toLocaleTimeString()}  ${(r.name||'').padEnd(10)} ${String(r.provider||'').padEnd(10)} ${String(r.model||'').padEnd(24)} ${(r.known?formatUSD(r.micros):'n/a').padEnd(10)} in:${r.inputTokens ?? '-'} cached:${r.cachedInputTokens ?? '-'} out:${r.outputTokens ?? '-'}${r.estimated?' est':''}`).join('\n'))}</pre></details>` : '';
-  const term = `<details class="cost-log"><summary>Terminal / ledger view</summary><pre>${esc([
-    '# phalanstere cost ledger (resident vs builder separated)',
-    `resident_visit_total=${formatUSD(s.micros)} calls=${s.calls} unpriced=${s.unpriced}`,
-    `resident_day_total=${formatUSD(s.dayMicros||0)} resident_month_30d=${formatUSD(s.monthMicros||0)}`,
-    `clio_muse=${muse?formatUSD(muse.micros):'$0.00'} zordon=${zordon?formatUSD(zordon.micros):'$0.00'}`,
-    `builder_visit_total=${formatUSD(builderMicros)} builder_day=${formatUSD(builderDay)} builder_month_30d=${formatUSD(builderMonth)} (separate)`,
-    '--- resident ---',
-    ...rows.map(r => `${(r.name||'').padEnd(10)} provider=${(r.provider||'').padEnd(10)} model=${(r.last?.model||r.model||'').padEnd(24)} calls=${String(r.calls).padEnd(3)} in=${r.inputTokens||0} cached=${r.cachedInputTokens||0} out=${r.outputTokens||0} cost=${formatUSD(r.micros)} day=${formatUSD(r.dayMicros||0)} month=${formatUSD(r.monthMicros||0)}`),
-    '--- builder/opencode (separate) ---',
-    ...(s.builder?.log||[]).slice(0,20).map(r => `${new Date(r.at).toISOString()} task=${JSON.stringify(r.task||'')} model=${JSON.stringify(r.model||'')} tier=${r.tier||builderModelTier(r.model,r.provider)} violations=${(r.violations||[]).join('|')||'-'} in=${r.inputTokens??0} cached=${r.cachedInputTokens??0} out=${r.outputTokens??0} cost=${formatUSD(r.micros)}${r.estimated?' est':''}`)
+  const term = `<details class="cost-log"><summary>Terminal / model ledger view</summary><pre>${esc([
+    `# house ledger (by model; residents vs builder separated; window=${ledger.window} scale=${ledger.scale}${ledger.basicRun ? ' basic_run=on' : ''})`,
+    `residents_total=${formatUSD(ledger.residents.totalMicros)} calls=${ledger.residents.calls} day=${formatUSD(ledger.residents.dayMicros)} month_30d=${formatUSD(ledger.residents.monthMicros)}`,
+    `builder_total=${formatUSD(ledger.builder.totalMicros)} sessions=${ledger.builder.calls} day=${formatUSD(ledger.builder.dayMicros)} month_30d=${formatUSD(ledger.builder.monthMicros)} (separate)`,
+    '--- residents (by model) ---',
+    ...ledger.residents.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}`),
+    '--- builder — fridge access monitored (by model, separate) ---',
+    ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}`),
+    `# ${ledger.subscriptionNote}`,
   ].join('\n'))}</pre></details>`;
   const detail = `<details class="cost-log"><summary>OpenCode token drill-down (per-message aggregates)</summary>
     <div class="bar" style="margin:6px 0 8px">
-      <label>Window <select id="detailDays"><option value="2"${lines.builderDetail?.days === 2 ? " selected" : ""}>2 days</option><option value="7"${lines.builderDetail?.days === 7 ? " selected" : ""}>7 days</option><option value="30"${lines.builderDetail?.days === 30 ? " selected" : ""}>30 days</option></select></label>
+      <label>Window <select id="detailDays"><option value="2"${lines.builderDetail?.days === 2 ? ' selected' : ''}>2 days</option><option value="7"${lines.builderDetail?.days === 7 ? ' selected' : ''}>7 days</option><option value="30"${lines.builderDetail?.days === 30 ? ' selected' : ''}>30 days</option></select></label>
       <button type="button" id="detailLoad" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808"' : ''}>Load drill-down</button>
     </div>
     <div id="builderDetailOut">${paintBuilderDetailHtml()}</div>
   </details>`;
-  out.innerHTML = head + capsHtml + table + builder + log + term + detail;
+  out.innerHTML = ledgerHtml + capsEditHtml + builder + detail + term;
+
+  out.querySelectorAll('[data-hl-window]').forEach(btn => btn.addEventListener('click', () => {
+    ledgerWindow = btn.dataset.hlWindow || 'all';
+    paintCostBoard();
+  }));
+  out.querySelectorAll('[data-hl-scale]').forEach(btn => btn.addEventListener('click', () => {
+    ledgerScale = btn.dataset.hlScale === 'log' ? 'log' : 'linear';
+    paintCostBoard();
+  }));
+  out.querySelector('#hlHourFilter')?.addEventListener('change', e => {
+    ledgerHour = e.target.value || '';
+    builderDetailHour = ledgerHour;
+    paintCostBoard();
+  });
+  out.querySelector('#hlExportCsv')?.addEventListener('click', exportCostCsv);
 
   const bindBuilderDetail = () => {
     out.querySelector('#detailHour')?.addEventListener('change', e => {
       builderDetailHour = e.target.value || '';
-      const box = out.querySelector('#builderDetailOut');
-      if (box) box.innerHTML = paintBuilderDetailHtml();
-      bindBuilderDetail();
+      ledgerHour = builderDetailHour;
+      paintCostBoard();
     });
   };
   bindBuilderDetail();
@@ -882,8 +885,8 @@ function paintCostBoard() {
     const days = Number(out.querySelector('#detailDays')?.value || 2);
     const r = await syncBuilderDetailFromRelay(days, 10);
     builderDetailHour = '';
-    const box = out.querySelector('#builderDetailOut');
-    if (box) { box.innerHTML = paintBuilderDetailHtml(); bindBuilderDetail(); }
+    ledgerHour = '';
+    paintCostBoard();
     toast(r.available ? `OpenCode drill-down loaded for ${days} day${days === 1 ? '' : 's'}.` : ('Drill-down unavailable: ' + (r.error || 'start the local relay')));
   });
 

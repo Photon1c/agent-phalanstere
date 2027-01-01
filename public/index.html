@@ -108,7 +108,80 @@ nav label{display:flex;align-items:center;gap:8px;padding:0 10px}#hour{width:130
 .cap-edit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:8px;align-items:end}
 .cap-edit-grid input{width:100%}
 .cost-hl{background:rgba(120,160,255,.08)}
-#costBoard{max-width:min(980px,96vw)}
+#costBoard{max-width:min(980px,96vw);width:min(920px,calc(100vw - 24px))}
+.hl-panel{display:grid;gap:12px;margin:10px 0 14px}
+.hl-basic-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:light-dark(#e0f7f1,#0f3d3e);border:1.5px solid light-dark(#14b8a6,#2dd4bf);color:light-dark(#0f5132,#99f6e4);font-size:13px}
+.hl-basic-dot{width:10px;height:10px;border-radius:50%;background:#14b8a6;box-shadow:0 0 8px #14b8a6}
+.hl-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between}
+.hl-seg{display:inline-flex;background:var(--fill);padding:3px;border-radius:10px;border:1px solid var(--line);gap:2px}
+.hl-seg-btn{min-height:32px;padding:4px 10px;border-radius:7px;background:none;color:var(--soft);font-size:13px;font-weight:600}
+.hl-seg-btn.is-on{background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;box-shadow:0 1px 6px #2563eb44}
+.hl-scale-seg .hl-seg-btn.is-on{background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;box-shadow:0 1px 6px #7c3aed44}
+.hl-hour-wrap{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--soft)}
+.hl-hour-wrap select{width:auto;min-height:34px;padding:4px 8px;font-size:13px}
+.hl-csv-btn{min-height:34px;padding:5px 12px;font-size:13px;background:light-dark(#e0f2fe,#1e3a5f);color:light-dark(#0369a1,#7dd3fc);border:1px solid light-dark(#7dd3fc,#0284c7)}
+.hl-totals-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.hl-kpi{padding:10px 14px;border-radius:12px;display:grid;gap:2px}
+.hl-kpi-res{background:light-dark(linear-gradient(135deg,#eff6ff,#ecfeff),linear-gradient(135deg,#132a57,#12354a));border:1.5px solid light-dark(#60a5fa,#2563eb)}
+.hl-kpi-bld{background:light-dark(linear-gradient(135deg,#fff7ed,#fdf2f8),linear-gradient(135deg,#3b2016,#3a1830));border:1.5px solid light-dark(#fb923c,#c2410c)}
+.hl-kpi-lbl{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
+.hl-kpi-val{font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums}
+.hl-kpi small{font-size:12px;color:var(--soft)}
+.hl-vcount{color:#e11d48;font-weight:700}
+.hl-caps-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;padding:10px;border-radius:12px;background:var(--fill);border:1px solid var(--line)}
+.hl-cap{display:grid;gap:4px}
+.hl-cap-head{display:flex;justify-content:space-between;gap:6px;font-size:12px;color:var(--soft)}
+.hl-cap-head b{color:var(--ink);font-variant-numeric:tabular-nums}
+.hl-cap-track{position:relative;height:9px;border-radius:999px;background:light-dark(#dbe3f7,#0f1838);overflow:hidden;border:1px solid var(--line)}
+.hl-cap-fill{height:100%;border-radius:999px;transition:width .25s ease}
+.hl-cap-mark{position:absolute;top:0;bottom:0;width:1.5px;background:light-dark(#16224f55,#ffffff55);pointer-events:none}
+.hl-section{border-radius:14px;padding:12px 14px;display:grid;gap:10px}
+.hl-section-res{background:light-dark(#f4f9ff,#13224a);border:2px solid light-dark(#7dd3fc,#1d4ed8)}
+.hl-section-bld{background:light-dark(#fff8f1,#281a24);border:2px solid light-dark(#fdba74,#c2410c)}
+.hl-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hl-sec-head h3{margin:0;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hl-sec-tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;letter-spacing:.03em;text-transform:uppercase}
+.hl-tag-res{background:light-dark(#dbeafe,#1e3a8a);color:light-dark(#1d4ed8,#93c5fd)}
+.hl-tag-bld{background:light-dark(#ffedd5,#7c2d12);color:light-dark(#c2410c,#fdba74)}
+.hl-sec-sum{font-size:13px;font-weight:600;color:var(--soft);font-variant-numeric:tabular-nums}
+.hl-bars{display:grid;gap:10px}
+.hl-bar-row{display:grid;gap:5px;padding:8px 10px;border-radius:10px;background:light-dark(#ffffffcc,#0f1a3d99);border:1px solid var(--line)}
+.hl-row-violation{border-color:#e11d48;background:light-dark(#fff1f2,#3b1121)}
+.hl-row-free{border-color:light-dark(#86efac,#15803d);background:light-dark(#f0fdf4,#0e2d24)}
+.hl-bar-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px}
+.hl-bar-name{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hl-bar-name .dot{margin-right:2px}
+.hl-prov{color:var(--soft);font-size:12px}
+.hl-bar-stats{display:inline-flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.hl-calls{font-size:12px;color:var(--soft)}
+.hl-cost{font-size:14px}
+.hl-cost-free{color:light-dark(#15803d,#4ade80)}
+.hl-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em}
+.hl-tier-free{background:light-dark(#dcfce7,#14532d);color:light-dark(#15803d,#86efac)}
+.hl-tier-cheap{background:light-dark(#e0f2fe,#0c4a6e);color:light-dark(#0369a1,#7dd3fc)}
+.hl-tier-premier{background:light-dark(#f3e8ff,#4c1d95);color:light-dark(#7e22ce,#d8b4fe)}
+.hl-tier-unlisted{background:light-dark(#fef3c7,#78350f);color:light-dark(#b45309,#fcd34d)}
+.hl-violation{background:#e11d48;color:#fff;box-shadow:0 0 0 2px #e11d4833}
+.hl-approved{background:light-dark(#fef3c7,#713f12);color:light-dark(#a16207,#fde047)}
+.hl-track{height:13px;border-radius:999px;background:light-dark(#e2e8f0,#1e293b);overflow:hidden;border:1px solid var(--line)}
+.hl-track-free{background:light-dark(#dcfce755,#14532d55);border:1px dashed light-dark(#22c55e,#4ade80)}
+.hl-fill{height:100%;border-radius:999px;transition:width .25s ease}
+.hl-fill-free{width:0!important}
+.hl-fill-res-cheap{background:linear-gradient(90deg,#0ea5e9,#14b8a6);min-width:4px}
+.hl-fill-res-premier{background:linear-gradient(90deg,#6366f1,#a855f7);min-width:4px}
+.hl-fill-res-unlisted{background:linear-gradient(90deg,#38bdf8,#64748b);min-width:4px}
+.hl-fill-bld-cheap{background:linear-gradient(90deg,#f59e0b,#fb923c);min-width:4px}
+.hl-fill-bld-premier{background:linear-gradient(90deg,#c084fc,#f472b6);min-width:4px}
+.hl-fill-bld-unlisted{background:linear-gradient(90deg,#fbbf24,#94a3b8);min-width:4px}
+.hl-fill-violation{background:repeating-linear-gradient(-45deg,#e11d48,#e11d48 8px,#be123c 8px,#be123c 16px);min-width:4px}
+.hl-tok-details{font-size:12px;color:var(--soft)}
+.hl-tok-details summary{cursor:pointer;list-style:none}
+.hl-tok-details summary::-webkit-details-marker{display:none}
+.hl-tok-grid{display:flex;flex-wrap:wrap;gap:12px;margin-top:4px;padding-top:4px;border-top:1px dashed var(--line);font-variant-numeric:tabular-nums}
+.hl-tok-grid b{color:var(--ink)}
+.hl-empty{font-size:13px;padding:4px 0}
+.hl-sub-footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:light-dark(#eef2ff,#1a244f);border:1px solid var(--line);font-size:12px;color:var(--soft)}
+.hl-sub-pill{padding:2px 8px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-weight:700;font-size:12px;white-space:nowrap}
 
 @media(max-width:1180px){nav{flex-wrap:wrap;justify-content:center}}
 @media(max-width:1240px){body.has-card:has(#panel:not([hidden])) nav{display:none}}
@@ -125,13 +198,13 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);width:m
 dialog form{display:grid;gap:10px;margin-top:12px}dialog form>div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}@media(max-width:600px){dialog form>div{grid-template-columns:1fr}}
 #answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:16px}#answers article{border-top:3px solid var(--line);padding-top:4px}#answers h3{margin:6px 0}#answers p{white-space:pre-wrap;overflow-wrap:anywhere}#answers small{color:var(--soft);font-weight:400;font-size:14px}
 </style>
-<nav aria-label="View"><label>Time<input type="range" id="hour" min="0" max="24" step="0.25" value="10"><span id="hourText">10:00</span></label><button id="fronts" aria-pressed="false">Fronts</button><button id="names" aria-pressed="false">Names</button><button id="autonomy" aria-pressed="true" title="Toggle autonomous daily routine">Autonomy: on</button><button id="muteInitiated" aria-pressed="false" title="Mute resident-initiated messages">Mute pings</button><button id="home">Whole house</button><button id="tourBtn">Tour</button><button id="picture">Picture</button><button id="meet">Meeting</button><button id="askAll" class="main">Ask everyone</button><button id="spend" class="ghost" title="Estimated spend for this visit. Click for cost dashboard. Only connected accounts are charged.">This visit: $0.00</button></nav>
+<nav aria-label="View"><label>Time<input type="range" id="hour" min="0" max="24" step="0.25" value="10"><span id="hourText">10:00</span></label><button id="fronts" aria-pressed="false">Fronts</button><button id="names" aria-pressed="false">Names</button><button id="autonomy" aria-pressed="true" title="Toggle autonomous daily routine">Autonomy: on</button><button id="muteInitiated" aria-pressed="false" title="Mute resident-initiated messages">Mute pings</button><button id="home">Whole house</button><button id="tourBtn">Tour</button><button id="picture">Picture</button><button id="meet">Meeting</button><button id="askAll" class="main">Ask everyone</button><button id="spend" class="ghost" title="Estimated spend for this visit. Click for House Ledger. Only connected accounts are charged.">This visit: $0.00</button></nav>
 <div id="tip" hidden></div><div id="toast" role="status" hidden></div>
 <div id="tour" role="status" hidden><p id="tourText"></p><button type="button" id="tourSkip">Skip tour</button></div>
 <dialog id="assembly" aria-labelledby="asmT"><h2 id="asmT">Ask everyone the same thing</h2><form id="askForm"><textarea id="askText" rows="3" aria-label="Question for the house" placeholder="Why would a generator be exhausted on the second loop?"></textarea><div><select id="askWho" aria-label="Who answers"><option value="model">One resident per model</option><option value="all">Every resident</option></select><label><input type="checkbox" id="basicRunToggle"> Basic Run (cheapest/free models only)</label><button type="button" id="askClose">Close</button><button id="askGo" class="main">Send</button></div></form><p id="askOff" class="sub"></p><div id="answers"></div></dialog>
 <dialog id="meeting" aria-labelledby="meetT"><h2 id="meetT">Meeting room</h2><p class="sub">Three or four residents answer a question, reply to each other, and return one agreed answer. That takes 7 calls for 3 residents or 9 for 4, shown in the cost meter as they happen. Try Muse, DeepSeek, Qwen and Woolly for the first Phalanstère test.</p><form id="meetForm"><label class="f">Question<textarea id="meetText" rows="3" placeholder="Should the library stay open all night?"></textarea></label><div id="meetWho"></div><label class="f" id="meetChairWrap" hidden>Chair <select id="meetChair"></select></label><p id="meetEst" class="sub"></p><div class="bar"><button type="button" id="meetClose">Close</button><button type="button" id="meetStop" hidden>Stop</button><button id="meetGo" class="main">Start meeting</button></div></form><div id="meetOut" aria-live="polite"></div></dialog>
 
-<dialog id="costBoard" aria-labelledby="costT"><h2 id="costT">Cost dashboard</h2><p class="sub">Estimated LLM spend for this visit (browser session). Muse/Clio and Zordon are highlighted. Only connected accounts are charged; local/relay calls show as free/unpriced where applicable.</p><div id="costOut" aria-live="polite"></div><div class="bar"><button type="button" id="costClose">Close</button><button type="button" id="costExport" class="ghost">Export CSV</button><button type="button" id="costReset" class="ghost">Reset meter</button></div></dialog>
+<dialog id="costBoard" aria-labelledby="costT"><h2 id="costT">House Ledger</h2><p class="sub">Per-model cost bars — audit the meter, not the person. Residents (top) and Builder/OpenCode (below) are never merged; free models appear at $0.00.</p><div id="costOut" aria-live="polite"></div><div class="bar"><button type="button" id="costClose">Close</button><button type="button" id="costExport" class="ghost">Export CSV</button><button type="button" id="costReset" class="ghost">Reset meter</button></div></dialog>
 <dialog id="roleCheck" aria-labelledby="roleT"><h2 id="roleT">Check the roles in this house</h2><p class="sub">This house came from a file or a share link, so its roles were written by someone else. Roles are instructions sent to the models. Read them before the first message is sent.</p><div id="roleList" class="rolebox"></div><div class="bar"><button type="button" id="roleCancel">Cancel</button><button type="button" id="roleOk" class="main">Accept roles and send</button></div></dialog>
 <dialog id="about" aria-labelledby="aboutT"><h2 id="aboutT">About this house</h2><p>Agent Phalanstère is a free, open-source toy: a house for AI residents that you can explore, rearrange and talk to.</p><h3>Privacy</h3><p>Exploring and building the house uses no tokens. If you connect OpenRouter, your browser talks straight to OpenRouter: your messages go to OpenRouter and the model provider it chooses, and are not sent anywhere else by this page. Your key stays in this tab unless you tick “Remember on this device”. The page itself keeps only your last house and chosen model matches in this browser. When you run the local version, messages go from your computer to the provider you configured. The site does not log message text.</p><h3>Not affiliated</h3><p>This project is not affiliated with OpenRouter, OpenCode, Anthropic, OpenAI, xAI, Google, NVIDIA or Ollama. All names are used only to describe which models residents can talk to.</p><p><a id="aboutRepo" target="_blank" rel="noopener">Read the source and run the local version</a></p><div class="bar"><button type="button" id="aboutClose">Close</button></div></dialog>
 <script type="module" src="./js/main.js"></script>

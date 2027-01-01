@@ -448,7 +448,16 @@ const MUSE_RATES = { // USD per 1M tokens, estimate per docs/cost-control.md
   'muse-spark-1.1': { promptPerM: 1.25, cachedPromptPerM: 0.15, completionPerM: 4.25, label: 'Muse Spark estimate' },
 };
 
-function pricingFor(account, model) {
+function isExplicitFreeRoute(model, provider = '') {
+  const m = String(model || '').toLowerCase().trim();
+  const p = String(provider || '').toLowerCase().trim();
+  return p === 'ollama' || m.startsWith('ollama/') || m.includes('big-pickle') || m.includes(':free') || /(?:^|[-_/])free$/.test(m);
+}
+
+function pricingFor(account, model, provider = '') {
+  if (isExplicitFreeRoute(model, provider)) {
+    return { promptPerM: 0, cachedPromptPerM: 0, completionPerM: 0, estimated: false, free: true, label: 'Free route' };
+  }
   let rec = null;
   if (account === 'openrouter') rec = lines.openrouterModels.find(m => m.id === model) || null;
   if (account === 'opencode') rec = opencodeModelsCache.find(m => m.id === model) || null;
@@ -467,12 +476,15 @@ function recordUsage(agent, r, out, messages, system) {
   let micros = 0, known = false;
   let inputTokens = Number.isFinite(out.inputTokens) ? out.inputTokens : null;
   let outputTokens = Number.isFinite(out.outputTokens) ? out.outputTokens : null;
+  let reasoningTokens = Number.isFinite(out.reasoningTokens) ? out.reasoningTokens : null;
   let cachedInputTokens = Number.isFinite(out.cachedInputTokens) ? out.cachedInputTokens : (Number.isFinite(out.inputTokensDetails?.cached_tokens) ? out.inputTokensDetails.cached_tokens : null);
   let estimated = false;
+  const routedProvider = r.basicRun ? r.provider : (r.provider || agent.data.provider);
+  const routedModel = r.model || agent.data.model;
   if (Number.isFinite(out.costUsd)) {
     micros = Math.round(out.costUsd * 1e6); known = true;
   } else {
-    const price = pricingFor(r.account, r.model);
+    const price = pricingFor(r.account, routedModel, routedProvider);
     if (price) {
       const chars = (system?.length || 0) + (messages || []).reduce((s, m) => s + String(m.content || '').length, 0);
       const inp = inputTokens ?? estimateTokens(' '.repeat(chars));
@@ -487,7 +499,7 @@ function recordUsage(agent, r, out, messages, system) {
       estimated = !!price.estimated;
     }
   }
-  const rec = { at: Date.now(), agentId: agent.data.id, name: agent.data.name || agent.data.id, provider: r.basicRun ? r.provider : agent.data.provider, model: r.model || agent.data.model, via: r.via, account: r.account, basicRun: !!r.basicRun, micros, known, estimated, inputTokens, outputTokens, cachedInputTokens };
+  const rec = { at: Date.now(), agentId: agent.data.id, name: agent.data.name || agent.data.id, provider: routedProvider, model: routedModel, via: r.via, account: r.account, basicRun: !!r.basicRun, micros, known, estimated, inputTokens, outputTokens, reasoningTokens, cachedInputTokens };
   lines.calls++;
   lines.spendMicros += micros;
   if (!known) lines.unpriced = (lines.unpriced || 0) + 1;
@@ -684,6 +696,7 @@ export function recordBuilderUsage(entry = {}) {
   const check = builderPolicyCheck(rec);
   rec.tier = check.tier;
   rec.violations = check.reasons;
+  rec.approved = entry.approved !== undefined ? !!entry.approved : (check.tier === 'premier' ? !!builderTierApprovalState().approved : false);
   lines.builderLog = (lines.builderLog || []).concat([rec]).slice(-200);
   saveCostState();
   if (!entry.quiet) notifySpend();
@@ -792,7 +805,7 @@ export async function ask(agent, history, onText, signal) {
     const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ provider: r.provider || d.provider, model: r.model || d.model, system, messages, temperature: d.temperature }) });
     const j = await res.json().catch(() => ({ error: `The relay answered with status ${res.status}.` })); if (!res.ok || j.error) throw new Error(j.error || `Status ${res.status}`);
     const u = j.usage || {};
-    recordUsage(agent, r, { text: j.text, inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, cachedInputTokens: u.cached_tokens, costUsd: j.costUsd }, messages, system);
+    recordUsage(agent, r, { text: j.text, inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, reasoningTokens: u.reasoning_tokens ?? u.completion_tokens_details?.reasoning_tokens ?? null, cachedInputTokens: u.cached_tokens, costUsd: j.costUsd }, messages, system);
     return j;
   }
   const acc = accounts[r.account];
