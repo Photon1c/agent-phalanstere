@@ -69,6 +69,7 @@ def providers():
         "cohere": {"kind": "openai", "base": env("COHERE_BASE_URL") or "https://api.cohere.ai/compatibility/v1", "key": env("COHERE_API_KEY")},
         "mistral": {"kind": "openai", "base": env("MISTRAL_BASE_URL") or "https://api.mistral.ai/v1", "key": env("MISTRAL_API_KEY")},
         "beam": {"kind": "beam", "base": ollama_url(), "key": "", "fallback_base": env("REFLECTION_BASE_URL") or "https://api.reflection.ai/openai/v1", "fallback_key": env("BEAM_API_KEY") or env("REFLECTION_API_KEY")},
+        "minimax": {"kind": "minimax", "base": env("MINIMAX_BASE_URL") or "https://api.minimax.io/v1", "key": env("MINIMAX_API_KEY")},
         "xai": {"kind": "openai", "base": "https://api.x.ai/v1", "key": env("XAI_API_KEY")},
         "google": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "key": env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")},
         "nvidia": {"kind": "openai", "base": env("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1", "key": env("NVIDIA_API_KEY")},
@@ -204,6 +205,25 @@ def chat(p, model, system, messages, temperature, max_tokens):
             # If fallback also fails, raise
             pass
         raise LineError(f"Beam free local models {free_models} not available and fallback {p.get('fallback_base')} failed. Pull llama3.2 or qwen2.5:7b via ollama pull.")
+
+    if p["kind"] == "minimax":
+        # MiniMax: https://api.minimax.io/v1/text/chatcompletion_v2
+        # Model MiniMax-M4, M3.1-Flash etc.
+        body = {"model": model, "messages": ([{"role": "system", "content": system}] if system else []) + messages, "max_tokens": max_tokens}
+        if temperature is not None:
+            body["temperature"] = temperature
+        try:
+            out = call(p["base"].rstrip("/") + "/text/chatcompletion_v2", body, headers_for(p))
+            choices = out.get("choices") or [{}]
+            msg = choices[0].get("message") or {}
+            txt = msg.get("content") or msg.get("reasoning_content") or ""
+            return txt, out.get("model", model)
+        except Exception:
+            # Fallback to chat/completions
+            out = call(p["base"].rstrip("/") + "/chat/completions", body, headers_for(p))
+            choices = out.get("choices") or [{}]
+            txt = (choices[0].get("message") or {}).get("content") or ""
+            return txt, out.get("model", model)
 
     if p["kind"] == "anthropic":
         body = {"model": model, "max_tokens": max_tokens, "messages": messages}

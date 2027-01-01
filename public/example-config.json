@@ -164,7 +164,7 @@
     {
       "name": "MiniMax",
       "provider": "minimax",
-      "model": "MiniMax-Text-01",
+      "model": "MiniMax-M4",
       "count": 1,
       "near": [
         "music",
