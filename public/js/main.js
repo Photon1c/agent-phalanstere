@@ -12,6 +12,7 @@ import {
   rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary, recordBuilderUsage,
   approveBuilderHardCap, clearBuilderApproval, builderHardCapState, ingestBuilderUsagePayload, canRecordBuilderUsage, syncBuilderUsageFromRelay, syncBuilderDetailFromRelay,
   getBuilderPolicy, setBuilderPolicy, builderModelTier, builderPolicyCheck, builderTierApprovalState, approveBuilderTier, clearBuilderTierApproval,
+  getBasicRun, setBasicRun, BASIC_RUN_ROUTE,
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
@@ -596,10 +597,12 @@ function paintAsk() {
 $('askAll').onclick = () => { cancelTour(); paintAsk(); $('assembly').showModal(); }; $('askWho').onchange = paintAsk; $('askClose').onclick = () => $('assembly').close();
 $('askText').addEventListener('input', paintAsk);
 $('assembly').addEventListener('close', () => { if ($('askGo').disabled) paintAsk(); });
+$('askWho').onchange = () => { $('basicRunToggle')?.click(); };
 $('askForm').onsubmit = async e => {
+  // injected below by paintAskForm
   e.preventDefault(); const t = $('askText').value.trim(), { on } = askTargets(); if (!t || !on.length) return;
   if (imported && on.some(a => !roleAck.has(roleKey(a.data)))) { if (!(await ensureRoleAck(on[0]))) return; }
-  $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
+  $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}${a.data.basicRun ? ' (Basic Run)' : ''}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
   await Promise.all([0, 1, 2].map(async () => { while (q.length) { const [a, p] = q.shift(); p.textContent = 'Thinking'; const t0 = performance.now(), r = await talk(a, t); p.textContent = r.error || r.text; if (!r.error) { const s = document.createElement('small'); s.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; p.after(s); } } })); paintAsk();
 };
 
@@ -839,6 +842,13 @@ function paintCostBoard() {
     if (box) { box.innerHTML = paintBuilderDetailHtml(); bindBuilderDetail(); }
     toast(r.available ? `OpenCode drill-down loaded for ${days} day${days === 1 ? '' : 's'}.` : ('Drill-down unavailable: ' + (r.error || 'start the local relay')));
   });
+  out.querySelector('#basicRunToggle')?.addEventListener('click', async () => {
+    const on = !getBasicRun();
+    const onStr = on ? 'on' : 'off';
+    setBasicRun(on);
+    toast(`Basic Run ${onStr}: all residents forced onto cheapest/free routes.`);
+    paintCostBoard();  // re-render with new model tiers
+  });
 
   out.querySelector('#capSave')?.addEventListener('click', () => {
     const next = {
@@ -945,6 +955,13 @@ function meetingEstimate(agents, q) {
 }
 function openMeeting() {
   if (!meeting.running) { meetSel = null; $('meetOut').replaceChildren(); }
+  // show cost estimate before opening
+  const q = $('askText')?.value || 'What is the shared house rule for the kitchen?';
+  const est = meetingEstimate(house.agents, q);
+  const estLine = est.known
+    ? `${est.local ? 'Free ' : ''}through ${est.local ? 'local relay' : 'model'}: about ${formatUSD(est.micros)}`
+    : 'cost not estimated';
+  $('meetOut').innerHTML = `<p>Estimated cost per round (${house.agents.length} residents answering): ${estLine}</p>` + ($('meeting').open ? '' : '<p>Select residents to speak, then open the meeting.</p>');
   paintMeet();
   if (!$('meeting').open) $('meeting').showModal();
 }

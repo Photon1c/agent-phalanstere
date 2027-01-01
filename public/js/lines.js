@@ -28,6 +28,7 @@ export const lines = {
   builderLog: [], // manual/imported OpenCode builder usage (separate from residents)
   builderDetail: null, // per-message drill-down from local relay (read-only aggregates)
   builderPolicy: null, // free/cheap-only model policy for OpenCode builder usage
+  basicRun: false, // non-destructive override: force all residents onto cheapest/free models
   costFlags: {}, // threshold/approval flags (local only)
 };
 const KEY = 'phalanstere.presets.v1';
@@ -268,9 +269,34 @@ function notConnected(provider) {
   return { ok: false, code: 'not_connected', text: m.text, button: m.button };
 }
 
+export const BASIC_RUN_ROUTE = { provider: 'deepseek', model: 'deepseek-flash', fallbackProvider: 'ollama', fallbackModel: 'llama3.2' };
+
+export function getBasicRun() { return !!lines.basicRun; }
+export function setBasicRun(on) {
+  lines.basicRun = !!on;
+  try { localStorage.setItem('phalanstere.basicRun', lines.basicRun ? '1' : '0'); } catch {}
+  notifySpend();
+  return lines.basicRun;
+}
+try { lines.basicRun = localStorage.getItem('phalanstere.basicRun') === '1'; } catch {}
+
 export function route(p) {
   const d = typeof p === 'string' ? { provider: p } : (p || {});
   const provider = d.provider;
+  if (lines.basicRun) {
+    // Basic Run overrides every resident (including Muse/Clio and Zordon) onto cheapest/free routes.
+    // No silent fallback to Meta Muse or any premier tier.
+    if (lines.relay?.providers?.[BASIC_RUN_ROUTE.provider]?.ready) {
+      return { ok: true, via: 'relay', provider: BASIC_RUN_ROUTE.provider, model: BASIC_RUN_ROUTE.model, basicRun: true, text: `Basic Run — ${BASIC_RUN_ROUTE.provider}/${BASIC_RUN_ROUTE.model} (cheapest)` };
+    }
+    if (accounts.deepseek?.status?.()?.connected) {
+      return { ok: true, via: 'account', account: 'deepseek', model: BASIC_RUN_ROUTE.model, basicRun: true, text: `Basic Run — DeepSeek ${BASIC_RUN_ROUTE.model} (browser account)` };
+    }
+    if (lines.relay?.providers?.[BASIC_RUN_ROUTE.fallbackProvider]?.ready) {
+      return { ok: true, via: 'relay', provider: BASIC_RUN_ROUTE.fallbackProvider, model: BASIC_RUN_ROUTE.fallbackModel, basicRun: true, text: `Basic Run — local ${BASIC_RUN_ROUTE.fallbackProvider}/${BASIC_RUN_ROUTE.fallbackModel} (free)` };
+    }
+    return { ok: false, code: 'basic_run_unavailable', text: 'Basic Run needs the local relay with DeepSeek or Ollama, or a connected DeepSeek browser account. No paid frontier fallback.' };
+  }
   if (relayReady(relayProviderFor(d))) return { ok: true, via: 'relay', provider: relayProviderFor(d), text: 'Connected through your relay' };
   if (provider === 'anthropic' && lines.sample) return { ok: true, via: 'page', text: 'Answers through this page, using your Claude account' };
 
@@ -430,6 +456,9 @@ function pricingFor(account, model) {
     const muse = MUSE_RATES[model] || MUSE_RATES['muse-spark-1.1'];
     return { promptPerM: muse.promptPerM, cachedPromptPerM: muse.cachedPromptPerM, completionPerM: muse.completionPerM, estimated: true, label: muse.label };
   }
+  if (lines.basicRun || String(model||'').toLowerCase().includes('deepseek') || String(model||'').toLowerCase().includes('muse-spark-1.1') === false && String(model||'').toLowerCase().includes('flash')) {
+    return { promptPerM: 0.28, cachedPromptPerM: 0.028, completionPerM: 1.10, estimated: true, label: 'DeepSeek cheap estimate' };
+  }
   if (!rec || rec.promptPerM == null || rec.completionPerM == null) return null;
   return { promptPerM: rec.promptPerM, completionPerM: rec.completionPerM, cachedPromptPerM: rec.cachedPromptPerM ?? 0, estimated: false };
 }
@@ -458,7 +487,7 @@ function recordUsage(agent, r, out, messages, system) {
       estimated = !!price.estimated;
     }
   }
-  const rec = { at: Date.now(), agentId: agent.data.id, name: agent.data.name || agent.data.id, provider: agent.data.provider, model: r.model || agent.data.model, via: r.via, account: r.account, micros, known, estimated, inputTokens, outputTokens, cachedInputTokens };
+  const rec = { at: Date.now(), agentId: agent.data.id, name: agent.data.name || agent.data.id, provider: r.basicRun ? r.provider : agent.data.provider, model: r.model || agent.data.model, via: r.via, account: r.account, basicRun: !!r.basicRun, micros, known, estimated, inputTokens, outputTokens, cachedInputTokens };
   lines.calls++;
   lines.spendMicros += micros;
   if (!known) lines.unpriced = (lines.unpriced || 0) + 1;
@@ -760,8 +789,11 @@ export async function ask(agent, history, onText, signal) {
     const out = await lines.sample(m, { model: d.model, modelTier: 'default', cache: false, signal, onText: x => onText?.(x.text) }); return { text: out.text, model: out.modelApplied === false ? 'Claude (page default)' : d.model };
   }
   if (r.via === 'relay') {
-    const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ provider: r.provider || d.provider, model: d.model, system, messages, temperature: d.temperature }) });
-    const j = await res.json().catch(() => ({ error: `The relay answered with status ${res.status}.` })); if (!res.ok || j.error) throw new Error(j.error || `Status ${res.status}`); return j;
+    const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ provider: r.provider || d.provider, model: r.model || d.model, system, messages, temperature: d.temperature }) });
+    const j = await res.json().catch(() => ({ error: `The relay answered with status ${res.status}.` })); if (!res.ok || j.error) throw new Error(j.error || `Status ${res.status}`);
+    const u = j.usage || {};
+    recordUsage(agent, r, { text: j.text, inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, cachedInputTokens: u.cached_tokens, costUsd: j.costUsd }, messages, system);
+    return j;
   }
   const acc = accounts[r.account];
   if (!acc) throw new Error('That account is not available.');
@@ -793,6 +825,12 @@ export function formatUSD(micros) {
 // Estimated cost of one call. historyOrText is an array of messages or a string.
 export function estimateCall(agentOrData, historyOrText, outputTokens = 400) {
   const d = agentOrData?.data || agentOrData || {};
+  if (lines.basicRun) {
+    // Basic Run: DeepSeek cheap estimate; no frontier fallback
+    const inp = estimateTokens(' '.repeat((d.name || '').length + 10));
+    const micros = Math.round(inp * 0.28); // DeepSeek deepseek-flash ~$0.28/M prompt
+    return { micros, known: true, local: true, inputTokens: inp, outputTokens: 0 };
+  }
   const r = route(d);
   if (!r.ok) return { micros: 0, known: false, local: false };
   if (r.via === 'relay' || r.via === 'page') return { micros: 0, known: false, local: true };
