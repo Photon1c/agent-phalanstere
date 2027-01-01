@@ -630,7 +630,24 @@ $('askForm').onsubmit = async e => {
   e.preventDefault(); const t = $('askText').value.trim(), { on } = askTargets(); if (!t || !on.length) return;
   if (imported && on.some(a => !roleAck.has(roleKey(a.data)))) { if (!(await ensureRoleAck(on[0]))) return; }
   $('askGo').disabled = true; const box = $('answers'); box.replaceChildren(); const q = on.filter(a => !a.busy).map(a => { const el = document.createElement('article'); el.innerHTML = `<h3>${dot(a.data.provider)}${esc(a.data.name)} <small>${esc(a.data.model)}${getBasicRun() ? ` → ${BASIC_RUN_ROUTE.provider}/${BASIC_RUN_ROUTE.model} (Basic Run)` : ''}</small></h3><p>Waiting</p>`; box.append(el); return [a, el.lastChild]; });
-  await Promise.all([0, 1, 2].map(async () => { while (q.length) { const [a, p] = q.shift(); p.textContent = 'Thinking'; const t0 = performance.now(), r = await talk(a, t); p.textContent = r.error || r.text; if (!r.error) { const s = document.createElement('small'); s.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; p.after(s); } } })); paintAsk();
+  // Sequential turn-taking: the house gives one resident the floor at a time.
+  // talk() returns {queued:true} if someone else holds the floor; wait for our turn instead of dropping the answer.
+  for (const [a, p] of q) {
+    p.textContent = 'Thinking';
+    const t0 = performance.now();
+    let r = await talk(a, t);
+    if (r?.queued) {
+      const deadline = Date.now() + 90000; // wait up to 90s for the floor
+      while (Date.now() < deadline && currentSpeaker?.id !== a.data.id) {
+        p.textContent = 'Waiting for the floor';
+        await new Promise(res => setTimeout(res, 500));
+      }
+      if (currentSpeaker?.id === a.data.id) { p.textContent = 'Thinking'; r = await talk(a, t); }
+    }
+    p.textContent = r.error || r.text;
+    if (!r.error) { const s = document.createElement('small'); s.textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`; p.after(s); }
+  }
+  paintAsk();
 };
 
 /* ---------- cost meter (F5) ---------- */
