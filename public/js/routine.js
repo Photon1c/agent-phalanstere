@@ -72,6 +72,10 @@ function roleAffinity(role = '', name = '') {
   if (/private|note|local/.test(r)) { a.studio += 0.4; a.library += 0.2; }
   if (/deepseek|reasoning-out-loud|trash can/.test(r) || n === 'deepseek') { a.workshop += 0.7; a.library += 0.2; }
   if (/qwen/.test(r) || n === 'qwen') { a.workshop += 0.5; a.breakroom += 0.3; }
+  // Clio: library highest, meeting high, conservatory medium, kitchen medium-low, workshop low (scribe, attic library)
+  if (n === 'clio' || /scribe of this phalanst|muse of history|attic library/i.test(r)) {
+    a.library += 1.1; a.meeting += 0.8; a.conservatory += 0.35; a.kitchen += 0.2; a.music += 0.1; a.workshop += 0.05; a.studio += 0.2;
+  }
   // Zordon: library/meeting high, conservatory medium, workshop medium-low, kitchen low-medium, music low.
   if (n === 'zordon' || /floating head|energy tube|phalanst/.test(r)) {
     a.library += 0.9; a.meeting += 0.8; a.conservatory += 0.35; a.workshop += 0.05; a.kitchen += 0.15; a.music += 0.05; a.studio += 0.1;
@@ -140,6 +144,7 @@ function roomForIntention(intention, phase, agent, rooms) {
   const wantRest = intention === 'rest' || intention === 'unwind';
   const wantFocus = intention === 'work' || intention === 'read';
   const isZordon = (agent.data.name || '').toLowerCase() === 'zordon';
+  const isClio = (agent.data.name || '').toLowerCase() === 'clio';
   let best = null, bestScore = -1;
   for (const r of rooms) {
     const t = r.slot.type;
@@ -162,6 +167,13 @@ function roomForIntention(intention, phase, agent, rooms) {
       if (phase.name === 'evening' && t === 'conservatory') score += 2.0;
       if (phase.name === 'night' && t === 'studio') score += 2.0;
       if (phase.name === 'meeting' && t === 'meeting') score += 1.0;
+    }
+    // Clio: mornings library, drafting block library/meeting, evening conservatory/kitchen (scribe)
+    if (isClio) {
+      if (phase.name === 'morning' && t === 'library') score += 2.4;
+      if ((phase.name === 'work' || phase.name === 'work2') && (t === 'library' || t === 'meeting')) score += 1.6;
+      if (phase.name === 'evening' && (t === 'conservatory' || t === 'kitchen')) score += 1.2;
+      if (phase.name === 'night' && t === 'studio') score += 0.8;
     }
     // small noise via hash
     score += ((agent.data.id.charCodeAt(0) || 0) % 7) * 0.01;
@@ -347,7 +359,12 @@ export class Routine {
     const room = agent.room?.label || 'studio';
     const name = (agent.data.name || '').toLowerCase();
     let text;
-    if (name === 'zordon') {
+    if (name === 'clio') {
+      const mood = st.energy < 0.3 ? 'tired but precise' : st.focus > 0.65 ? 'focused on the minutes' : 'steady';
+      text = reason === 'end-of-day'
+        ? `Drafted in the ${room.toLowerCase()}: ${st.intention}, ${mood}. Logged ${st.journal?.length || 0} board entries.`
+        : `In the ${room.toLowerCase()}, ${st.intention}; ${mood}. Kept the board honest.`;
+    } else if (name === 'zordon') {
       const mood = st.energy < 0.3 ? 'low on charge' : st.focus > 0.65 ? 'sharp' : 'steady';
       text = reason === 'end-of-day'
         ? `Logged the day from the ${room.toLowerCase()}: ${st.intention}, ${mood}. One claim still needs numbers.`

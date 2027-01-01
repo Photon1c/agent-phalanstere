@@ -83,6 +83,48 @@ export class Agent {
     this.legs.forEach(l => { l.scale.set(.001,.001,.001); l.visible = false; });
     this.arms.forEach(a => { a.rotation.z *= 0.5; a.position.y = 0.42; });
   }
+  addClioVariant() {
+    // Ink-blue/indigo palette, scroll/tablet prop, laurel/quill motif, distinct from Zordon's electric-blue tube
+    const g = new THREE.Group();
+    // Scroll / tablet: rolled parchment + ink-blue cover
+    const scrollMat = new THREE.MeshStandardMaterial({ color: 0xf5f1e8, roughness: 0.8, metalness: 0.0 });
+    const coverMat = new THREE.MeshStandardMaterial({ color: 0x1a237e, roughness: 0.6, metalness: 0.2 });
+    const inkMat = new THREE.MeshBasicMaterial({ color: 0x1e2761 });
+    // Main tablet/body accent
+    const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.38, 0.02), coverMat);
+    tablet.position.set(0.18, 0.45, 0.12);
+    tablet.rotation.set(0.1, -0.2, 0.05);
+    g.add(tablet);
+    // Scroll roll
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.32, 10), scrollMat);
+    roll.rotation.z = Math.PI / 2;
+    roll.position.set(0.18, 0.52, 0.14);
+    g.add(roll);
+    // Quill motif - small feather
+    const quill = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.01), new THREE.MeshBasicMaterial({ color: 0xd7c7a5 }));
+    quill.position.set(0.22, 0.48, 0.16);
+    quill.rotation.set(0.2, 0, 0.4);
+    g.add(quill);
+    // Laurel accent - tiny green-ish circlet on shoulder (subtle)
+    const laurel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.015, 6, 12), new THREE.MeshStandardMaterial({ color: 0x4a6741, roughness: 0.7 }));
+    laurel.position.set(0, 0.78, 0);
+    laurel.rotation.x = Math.PI / 2;
+    laurel.rotation.y = 0.2;
+    g.add(laurel);
+    g.userData.clio = true;
+    this.clioFx = g;
+    this.root.add(g);
+    // Ink-blue palette shift: slightly darker body tint is handled via material, but we also add subtle ink-blue glow
+    this.body.children.forEach((c,i) => {
+      if (c.material && c.material.color) {
+        // Shift toward indigo if not already
+        try { c.material.color.offsetHSL(0.05, 0.1, -0.05); } catch {}
+      }
+    });
+    // Unhurried pace: slower than default
+    this.speed = this.rng.range(0.95, 1.35);
+  }
+
 
   next() {
     const r = this.rng, own = this.home.spots.filter(s => !s.busy), W_ = { desk: 6, bench: 2.2, shelf: 1.4, sofa: 1, bed: .5 };
@@ -107,6 +149,7 @@ export class Agent {
     this.sitY = (this.sitY || 0) + ((glide ? 0 : sit) - (this.sitY || 0)) * Math.min(1, dt * 7); const k = this.sitY > .1 ? 1 : 0;
     this.body.position.y = (glide ? .62 : .24) + bob + this.sitY * .82 - k * .06;
     if (this.zordonFx) this.zordonFx.position.y = bob;
+    if (this.clioFx) this.clioFx.position.y = bob * 0.5;
     this.legs.forEach((l, i) => { l.position.y = .26 + this.sitY * .82; l.position.z = k * .1; l.rotation.x = k ? -1.25 : (i ? swing : -swing); });
     this.arms.forEach((a, i) => { a.rotation.x = glide ? Math.sin(t * 1.1 + i) * .05 : (this.state === 'walk' ? (i ? -swing : swing) : type ? -1.25 + Math.sin(t * (this.busy ? 19 : 11) + i * 2 + this.phase) * .13 : Math.sin(t * 1.3 + i) * .06); });
     this.shadow.visible = this.sitY < .1; const bl = (t + this.phase) % 4.3; this.eyes.scale.y = bl < .12 ? .12 : 1; this.body.rotation.z = this.busy ? Math.sin(t * 4 + this.phase) * .03 : 0;

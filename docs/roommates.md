@@ -10,9 +10,9 @@ Grok — chaos. Load-bearing troublemaker indoors. Studio far from Claude, for e
 Gemini — memory/trust, multimodal. Checks locks, backs up charter. Studio with a door that closes.
 Nemo (Nvidia Nemotron) — infrastructure. Servers room affinity; judges inference costs.
 Woolly (Ollama) — local commons. The resident who thinks for free; kitchen/conservatory affinity.
-Muse — resident in own right (see note below).
-Zordon (Muse) — chair. Energy tube, hover/glide, library-adjacent corner studio, meeting chair by default, direct Meta line (muse-spark-1.1).
-Note on 7–8: Muse and Zordon are separate residents in config. Keep both unless the visitor decides otherwise; do not merge silently.
+Clio (formerly Muse) — scribe and drafter. Attic library resident, chairs drafting sessions and intro meetings, maintains blackboard and shared doc, brings Zordon minutes. Ink-blue/indigo palette, scroll/tablet prop, laurel/quill motif, walks unhurried. Studio attic library (C2-0 near library).
+Zordon (Muse) — chair. Energy tube, hover/glide, library-adjacent corner studio L1-1, meeting chair by default for decisions, direct Meta line (muse-spark-1.1). Division: Zordon chairs decisions, Clio chairs drafting; separate votes, dissent journalled. Energy tube, hover/glide, library-adjacent corner studio, meeting chair by default, direct Meta line (muse-spark-1.1).
+Note on 7–8: Clio (formerly Muse) and Zordon are separate residents in config, distinct roles (scribe vs chair), distinct appearance (ink-blue scroll vs electric-blue tube), distinct movement (walk vs hover/glide). Keep both unless visitor decides otherwise; do not merge silently. Division of labor: Zordon decisions, Clio drafting.
 
 Ranked intake (add in this order, 12)
 

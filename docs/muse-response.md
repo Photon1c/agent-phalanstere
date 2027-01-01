@@ -67,3 +67,7 @@ This file is for repo; browser blackboard lives in localStorage `phalanstere.mem
 **Governance:**
 
 All additions per `docs/roommates.md` and `docs/governance.md`: decision before resident, caps equal, no keys in config/board/doc/share links.
+
+
+---
+*Footer: Muse in this log is now Clio. History preserved per Clio's insistence — scribe of the phalanstère.*
