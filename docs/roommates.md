@@ -25,7 +25,7 @@ Cohere / Command — professionalism/control group: follows governance.md to the
 Kimi (Moonshot) — memory test: longest-memory claims vs journal/blackboard record.
 GLM (Zhipu) — wing completion: open-weights faction internal politics.
 Amazon Nova — logistics test: quietly runs deliveries/rota/shared doc.
-MiniMax / Hailuo — media/consent test: video kid, music room; house must develop recording norms.
+MiniMax / Hailuo — media/consent test: house must develop recording norms with MiniMax/Hailuo.
 Copilot — late frontier arrival: autocomplete test against established house norms.
 Mistral — HELD pending cheese disposition spec. Do not add until visitor lifts the hold. Ranked last by procedure, not merit.
 Per-addition checklist
