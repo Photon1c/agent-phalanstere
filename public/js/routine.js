@@ -371,7 +371,11 @@ export class Routine {
     const room = agent.room?.label || 'studio';
     const name = (agent.data.name || '').toLowerCase();
     let text;
-    if (name === 'clio') {
+    if (name === 'deepseek') {
+      text = reason === 'end-of-day'
+        ? `Ended day in the ${room.toLowerCase()}, ${st.intention}; Qwen trash-can duo ${st.sociability>0.6?'socialized':'kept to workshop'}. Mood ${st.mood}.`
+        : `In ${room.toLowerCase()}, ${st.intention}; workshop focus, Qwen nearby.`;
+    } else if (name === 'clio') {
       const mood = st.energy < 0.3 ? 'tired but precise' : st.focus > 0.65 ? 'focused on the minutes' : 'steady';
       text = reason === 'end-of-day'
         ? `Drafted in the ${room.toLowerCase()}: ${st.intention}, ${mood}. Logged ${st.journal?.length || 0} board entries.`

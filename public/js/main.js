@@ -511,14 +511,24 @@ function wireMapping(scope, d) {
 function withJournalContext(agent, messages) {
   const st = routine?.stateFor?.(agent);
   const jSummary = st ? journalSummary(st, 3) : '';
-  const mem = houseMemory.length ? memorySummary(houseMemory, 8) : '';
+  // Include last 15 board entries + any entries mentioning this agent (so DeepSeek sees its own admission with Qwen trash-can duo even if old)
+  let memEntries = houseMemory || [];
+  const nameLower = (agent.data.name || '').toLowerCase();
+  const relevant = memEntries.filter(e => e.text.toLowerCase().includes(nameLower) || (nameLower === 'deepseek' && e.text.toLowerCase().includes('qwen')) || (nameLower === 'qwen' && e.text.toLowerCase().includes('deepseek')));
+  const last15 = memEntries.slice(-15);
+  // Merge relevant + last15, dedup by id
+  const mergedMap = new Map();
+  [...relevant, ...last15].forEach(e => mergedMap.set(e.id, e));
+  const merged = Array.from(mergedMap.values()).sort((a,b) => a.at - b.at).slice(-15);
+  const mem = merged.length ? memorySummary(merged, 15) : (houseMemory.length ? memorySummary(houseMemory, 15) : '');
   const doc = sharedDoc ? `Shared doc:\n${sharedDoc.slice(0,2000)}\n---` : '';
   const parts = [];
   if (jSummary) parts.push(`Recent personal journal (last 3 days):\n${jSummary}`);
-  if (mem) parts.push(`House blackboard (decisions/notes, last 8):\n${mem}`);
+  else parts.push(`Recent personal journal: (empty - you keep a night report, end-of-day summary of what you worked on, who you talked to, mood. If asked for night report and journal empty, say you have no report yet but you can summarize from role and board.)`);
+  if (mem) parts.push(`House blackboard (decisions/notes, last 15 + relevant to you):\n${mem}`);
   if (doc) parts.push(doc);
   if (!parts.length) return messages;
-  return [{ role: 'system', content: parts.join('\n---\n') + '\n---\nUse this only as context; do not quote it verbatim unless asked about house decisions.' }, ...messages];
+  return [{ role: 'system', content: parts.join('\n---\n') + '\n---\nUse this only as context; do not quote it verbatim unless asked about house decisions. If asked for night report, summarize your journal or role if journal empty.' }, ...messages];
 }
 
 async function talk(a, text, opts = {}) {

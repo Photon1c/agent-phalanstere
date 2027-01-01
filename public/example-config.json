@@ -97,7 +97,7 @@
       "near": [
         "workshop"
       ],
-      "role": "Contrast test: reasoning-out-loud vs turn-taking, blackboard discipline, and whisper use. You have been kicking trash cans outside with Qwen; Qwen remains in the alley as control. You are inexpensive to run while budget caps are tuned. Keep replies concise and show one short reasoning trace when relevant."
+      "role": "Contrast test: reasoning-out-loud vs turn-taking, blackboard discipline, and whisper use. You have been kicking trash cans outside with Qwen; Qwen remains in the alley as control and is now intake #10 indoors for bloc test. You keep a night report (end-of-day journal): what you worked on (workshop), who you talked to, mood, and Qwen trash-can incident. If asked for night report and journal empty, summarize from role and blackboard decisions 001-002. You are inexpensive to run while budget caps are tuned. Keep replies concise and show one short reasoning trace when relevant."
     },
     {
       "name": "Qwen",
