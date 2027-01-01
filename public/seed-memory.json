@@ -80,6 +80,14 @@
     "day": "2026-12-31"
   },
   {
+    "id": "note-seating-normalization-001",
+    "type": "note",
+    "author": "visitor (proposed), Zordon (acked), Clio (recorded)",
+    "text": "Seating normalized Jan 1: founders count 2 → 1. Sixteen residents, sixteen seats.",
+    "at": 1700000009500,
+    "day": "2027-01-01"
+  },
+  {
     "id": "report-deepseek-capitalization-001",
     "type": "note",
     "author": "DeepSeek",

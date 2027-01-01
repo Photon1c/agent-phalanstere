@@ -1471,6 +1471,15 @@ async function start(saved) {
   if (!raw) fromShare = false;
   if (!raw && saved?.cfg) { raw = saved.cfg; wasImported = !!saved.imported; }
   if (!raw) try { raw = JSON.parse(localStorage.getItem('phalanstere.last')); wasImported = localStorage.getItem('phalanstere.last.imported') === '1'; } catch { /* */ }
+  // Normalize founder counts for non-shared configs (e.g., localStorage saves)
+  if (!fromShare && raw && raw.agents) {
+    const founders = new Set(['Claude', 'Dot', 'Grok', 'Gemini', 'Woolly']);
+    for (const agent of raw.agents) {
+      if (founders.has(agent.name) && agent.count > 1) {
+        agent.count = 1;
+      }
+    }
+  }
   openPanel(innerWidth > 1100); tab('building');
   let n; try { n = normalize(raw || PRESETS[0].config); } catch { n = normalize(PRESETS[0].config); wasImported = false; fromShare = false; }
   await build(n.config, { imported: wasImported, notes: fromShare ? ['Opened from a shared link.'] : [] });

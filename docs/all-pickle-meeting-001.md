@@ -1,6 +1,7 @@
 # All-Pickle Meeting 001 — First Full-House Basic Run
 
 **Date:** January 1, 2027, 14:54–14:55 (relay log time)
+> *Note: Meeting 001 had 21 seats (due to founder counts of 2 in the configuration at that time). After the seating normalization, the house has 16 residents and 16 seats.*
 **Occasion:** Muse approved the first all-pickle meeting (`docs/group-pickles.md`): the whole house answering on cheap/free models, with every resident's usual provider overridden.
 
 ## Configuration
