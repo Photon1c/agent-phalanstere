@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 import urllib.error
@@ -264,6 +265,45 @@ def list_models(p):
     return sorted(m["id"].removeprefix("models/") for m in call(url, headers=headers_for(p), timeout=15).get("data", []))
 
 
+def opencode_usage(limit=100):
+    """Read OpenCode builder session costs/tokens read-only. Never returns keys or credentials."""
+    db = Path.home() / ".local/share/opencode/opencode.db"
+    if not db.exists():
+        return {"available": False, "entries": []}
+    cols = "id, title, model, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, time_created, time_updated"
+    entries = []
+    try:
+        con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True, timeout=3)
+        try:
+            rows = con.execute(f"SELECT {cols} FROM session_v2 ORDER BY time_updated DESC LIMIT ?", (max(1, min(200, int(limit))),)).fetchall()
+        finally:
+            con.close()
+        for r in rows:
+            model = r[2]
+            try:
+                m = json.loads(model) if isinstance(model, str) and model.startswith("{") else {}
+                model_id = str(m.get("id") or "")
+                provider_id = str(m.get("providerID") or "")
+            except (ValueError, TypeError):
+                model_id, provider_id = "", ""
+            entries.append({
+                "id": r[0],
+                "task": r[1] or "OpenCode session",
+                "model": model_id,
+                "provider": provider_id,
+                "costUsd": float(r[3] or 0),
+                "inputTokens": int(r[4] or 0),
+                "outputTokens": int(r[5] or 0) + int(r[6] or 0),  # output + reasoning
+                "reasoningTokens": int(r[6] or 0),
+                "cachedInputTokens": int(r[7] or 0),
+                "cacheWriteTokens": int(r[8] or 0),
+                "at": int(r[10] or r[9] or 0),
+            })
+        return {"available": True, "entries": entries}
+    except (sqlite3.Error, OSError, ValueError) as err:
+        return {"available": False, "entries": [], "error": str(err)}
+
+
 def ready(name, p):
     if name == "ollama":
         try:
@@ -377,6 +417,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not p:
                 raise LineError("Unknown provider.")
             self.reply({"models": list_models(p)})
+        elif url.path == "/api/builder-usage":
+            limit = int(parse_qs(url.query).get("limit", ["100"])[0] or 100)
+            self.reply(opencode_usage(limit))
         elif url.path == "/api/presets":
             found = []
             for f in sorted(PRESETS.glob("*.json")) if PRESETS.exists() else []:

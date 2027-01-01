@@ -24,7 +24,9 @@ export const lines = {
   relay: null, sample: null, db: null, downloads: null, models: {},
   accounts: {}, openrouterModels: [], openrouterModelsError: null,
   spendMicros: 0, calls: 0, unpriced: 0, notice: null, lastUsed: {},
-  log: [], // recent call records for cost dashboard/terminal
+  log: [], // recent resident call records for cost dashboard/terminal
+  builderLog: [], // manual/imported OpenCode builder usage (separate from residents)
+  costFlags: {}, // threshold/approval flags (local only)
 };
 const KEY = 'phalanstere.presets.v1';
 const MAP_KEY = 'phalanstere.openrouter.models.v1';
@@ -461,16 +463,18 @@ function recordUsage(agent, r, out, messages, system) {
   lines.lastUsed[agent.data.id] = rec;
   lines.log = (lines.log || []).concat([rec]).slice(-200);
   try { console.info('[phalanstere cost]', rec.name, rec.model, known ? ('$' + (micros/1e6).toFixed(6)) : 'n/a', 'in=', inputTokens, 'cached=', cachedInputTokens, 'out=', outputTokens, estimated ? '(estimate)' : ''); } catch {}
+  saveCostState();
   notifySpend();
   return known ? micros : 0;
 }
 
 export function costSummary(agents = []) {
   const log = lines.log || [];
+  const bLog = lines.builderLog || [];
   const now = Date.now();
   const dayAgo = now - 24*3600*1000;
   const monthAgo = now - 30*24*3600*1000;
-  const sum = (arr) => arr.reduce((s,r)=>s + (r.known ? r.micros : 0), 0);
+  const sum = (arr) => arr.reduce((s,r)=>s + (r.known ? (r.micros||0) : 0), 0);
   const byAgent = agents.map(a => {
     const mine = log.filter(r => r.agentId === a.data.id);
     const last = lines.lastUsed[a.data.id];
@@ -487,7 +491,143 @@ export function costSummary(agents = []) {
     if (r.known) { byProvider[k].micros += r.micros; if (r.at>=dayAgo) byProvider[k].dayMicros += r.micros; if (r.at>=monthAgo) byProvider[k].monthMicros += r.micros; }
     else byProvider[k].known = false;
   }
-  return { calls: lines.calls || 0, micros: lines.spendMicros || 0, unpriced: lines.unpriced || 0, dayMicros: sum(log.filter(r=>r.at>=dayAgo)), monthMicros: sum(log.filter(r=>r.at>=monthAgo)), byAgent, byProvider: Object.values(byProvider), log: log.slice().reverse() };
+  const builder = {
+    calls: bLog.length,
+    micros: sum(bLog),
+    dayMicros: sum(bLog.filter(r=>r.at>=dayAgo)),
+    monthMicros: sum(bLog.filter(r=>r.at>=monthAgo)),
+    inputTokens: bLog.reduce((s,r)=>s+(r.inputTokens||0),0),
+    outputTokens: bLog.reduce((s,r)=>s+(r.outputTokens||0),0),
+    cachedInputTokens: bLog.reduce((s,r)=>s+(r.cachedInputTokens||0),0),
+    log: bLog.slice().reverse(),
+  };
+  return { calls: lines.calls || 0, micros: lines.spendMicros || 0, unpriced: lines.unpriced || 0, dayMicros: sum(log.filter(r=>r.at>=dayAgo)), monthMicros: sum(log.filter(r=>r.at>=monthAgo)), byAgent, byProvider: Object.values(byProvider), log: log.slice().reverse(), builder };
+}
+
+const COST_STORE = 'phalanstere.costLedger.v1';
+function hasLocalStorage() { try { return typeof localStorage !== 'undefined' && !!localStorage; } catch { return false; } }
+function loadCostState() {
+  if (!hasLocalStorage()) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(COST_STORE) || 'null');
+    if (!raw || typeof raw !== 'object') return;
+    if (Array.isArray(raw.log)) lines.log = raw.log.slice(-200);
+    if (Array.isArray(raw.builderLog)) lines.builderLog = raw.builderLog.slice(-200);
+    if (raw.costFlags && typeof raw.costFlags === 'object') lines.costFlags = raw.costFlags;
+    lines.spendMicros = (lines.log||[]).reduce((s,r)=>s+(r.known? (r.micros||0):0),0);
+    lines.calls = (lines.log||[]).length;
+    lines.unpriced = (lines.log||[]).filter(r=>!r.known).length;
+    lines.lastUsed = {};
+    for (const r of (lines.log||[])) if (r.agentId) lines.lastUsed[r.agentId] = r;
+  } catch { /* ignore */ }
+}
+function saveCostState() {
+  if (!hasLocalStorage()) return;
+  try {
+    localStorage.setItem(COST_STORE, JSON.stringify({
+      v: 1,
+      log: (lines.log||[]).slice(-200),
+      builderLog: (lines.builderLog||[]).slice(-200),
+      costFlags: lines.costFlags || {},
+    }));
+  } catch { /* ignore */ }
+}
+loadCostState();
+
+export async function syncBuilderUsageFromRelay(limit = 60) {
+  if (!lines.relay) return { available: false, added: 0, entries: [] };
+  try {
+    const res = await fetch(`api/builder-usage?limit=${encodeURIComponent(limit)}`);
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j || !Array.isArray(j.entries)) return { available: false, added: 0, entries: [] };
+    const seen = new Set((lines.builderLog || []).map(r => r.id).filter(Boolean));
+    let added = 0;
+    for (const e of j.entries) {
+      if (!e || !e.id || seen.has(e.id)) continue;
+      const costUsd = Number.isFinite(+e.costUsd) ? +e.costUsd : null;
+      recordBuilderUsage({
+        id: e.id, quiet: true,
+        task: e.task,
+        model: e.model,
+        inputTokens: e.inputTokens,
+        cachedInputTokens: e.cachedInputTokens,
+        outputTokens: e.outputTokens,
+        reasoningTokens: e.reasoningTokens,
+        micros: costUsd != null ? Math.round(costUsd * 1e6) : null,
+        estimated: false,
+        at: e.at,
+        note: e.provider ? `opencode/${e.provider}` : '',
+      });
+      seen.add(e.id);
+      added++;
+    }
+    if (added) notifySpend();
+    return { available: true, added, entries: (lines.builderLog || []).length };
+  } catch { return { available: false, added: 0, entries: [] }; }
+}
+
+export function recordBuilderUsage(entry = {}) {
+  const now = Date.now();
+  const inputTokens = Number.isFinite(+entry.inputTokens) ? +entry.inputTokens : null;
+  const outputTokens = Number.isFinite(+entry.outputTokens) ? +entry.outputTokens : null;
+  const cachedInputTokens = Number.isFinite(+entry.cachedInputTokens) ? +entry.cachedInputTokens : 0;
+  let micros = Number.isFinite(+entry.micros) ? Math.round(+entry.micros) : null;
+  let known = micros != null;
+  let estimated = !!entry.estimated;
+  if (micros == null && (inputTokens != null || outputTokens != null)) {
+    // fallback generic estimate only if explicit rates absent; keep transparent
+    const inp = inputTokens || 0, out = outputTokens || 0, cached = Math.min(inp, cachedInputTokens || 0);
+    const rateIn = Number.isFinite(+entry.rateInPerM) ? +entry.rateInPerM : 1.25;
+    const rateCached = Number.isFinite(+entry.rateCachedPerM) ? +entry.rateCachedPerM : 0.15;
+    const rateOut = Number.isFinite(+entry.rateOutPerM) ? +entry.rateOutPerM : 4.25;
+    micros = Math.round(Math.max(0, inp-cached)*rateIn + cached*rateCached + Math.max(0,out)*rateOut);
+    known = true; estimated = true;
+  }
+  const rec = {
+    id: entry.id ? String(entry.id).slice(0, 120) : null,
+    at: Number.isFinite(+entry.at) ? +entry.at : now,
+    kind: 'builder',
+    source: 'opencode',
+    task: String(entry.task || entry.handoff || 'OpenCode task').slice(0, 120),
+    model: String(entry.model || '').slice(0, 120),
+    inputTokens, cachedInputTokens, outputTokens,
+    reasoningTokens: Number.isFinite(+entry.reasoningTokens) ? +entry.reasoningTokens : null,
+    micros: micros ?? 0, known: !!known, estimated: !!estimated,
+    note: String(entry.note || '').slice(0, 200),
+  };
+  lines.builderLog = (lines.builderLog || []).concat([rec]).slice(-200);
+  saveCostState();
+  if (!entry.quiet) notifySpend();
+  return rec;
+}
+
+export function clearBuilderApproval() { (lines.costFlags ||= {}).builderHardCapApprovedAt = null; saveCostState(); notifySpend(); }
+export function approveBuilderHardCap() { (lines.costFlags ||= {}).builderHardCapApprovedAt = Date.now(); saveCostState(); notifySpend(); }
+export function builderHardCapState(caps) {
+  const b = costSummary([]).builder;
+  const dayCap = Math.max(0, Number(caps?.builderDailyUsd)||0) * 1e6;
+  const monthCap = Math.max(0, Number(caps?.builderMonthlyUsd)||0) * 1e6;
+  const over = (dayCap>0 && b.dayMicros >= dayCap) || (monthCap>0 && b.monthMicros >= monthCap);
+  const approved = !!lines.costFlags?.builderHardCapApprovedAt;
+  return { over, approved, paused: over && !approved, builder: b, dayCap, monthCap };
+}
+
+export function ingestBuilderUsagePayload(payload = {}) {
+  // Accepts either {entries:[...]} or a single entry object.
+  const entries = Array.isArray(payload.entries) ? payload.entries : [payload];
+  const caps = payload.caps;
+  const out = [];
+  for (const e of entries) {
+    if (!e || typeof e !== 'object') continue;
+    if (caps && !canRecordBuilderUsage(caps)) { out.push({ ok:false, error:'builder_hard_cap_paused' }); break; }
+    out.push({ ok:true, rec: recordBuilderUsage(e) });
+  }
+  return out;
+}
+
+export function canRecordBuilderUsage(caps) {
+  const st = builderHardCapState(caps);
+  return !st.paused;
 }
 
 export async function ask(agent, history, onText, signal) {

@@ -3,6 +3,7 @@ every provider call goes to an in-process mock server and uses made-up keys."""
 import importlib.util
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -250,6 +251,35 @@ class RelayTests(unittest.TestCase):
         # the page finds the relay through this header, never by requesting /api on a static host
         status, headers, _ = self.request("GET", "/api/health")
         self.assertEqual({k.lower(): v for k, v in headers.items()}.get("x-phalanstere-relay"), "1")
+
+    def test_builder_usage_reads_opencode_sessions_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            db = home / ".local/share/opencode/opencode.db"
+            db.parent.mkdir(parents=True)
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE session_v2 (id TEXT, title TEXT, model TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, time_created INTEGER, time_updated INTEGER)")
+            con.execute("INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        ("ses_mock", "Small OpenCode task", '{"id":"big-pickle","providerID":"opencode"}', 0.0025, 1000, 200, 50, 300, 10, 1798700000000, 1798700100000))
+            con.commit()
+            con.close()
+            with mock.patch.object(relay.Path, "home", return_value=home):
+                status, _, body = self.request("GET", "/api/builder-usage?limit=5")
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data["available"], True)
+            self.assertEqual(len(data["entries"]), 1)
+            e = data["entries"][0]
+            self.assertEqual(e["task"], "Small OpenCode task")
+            self.assertEqual(e["model"], "big-pickle")
+            self.assertEqual(e["costUsd"], 0.0025)
+            self.assertEqual(e["outputTokens"], 250)
+            self.assertEqual(e["cachedInputTokens"], 300)
+            self.assertNotIn("sk-", body.decode())
+            # cross-origin reads are refused
+            with mock.patch.object(relay.Path, "home", return_value=home):
+                status, _, _ = self.request("GET", "/api/builder-usage", headers={"Origin": "http://evil.example"})
+            self.assertEqual(status, 403)
 
     def test_create_and_delete_preset_in_the_local_presets_folder(self):
         with tempfile.TemporaryDirectory() as tmp:

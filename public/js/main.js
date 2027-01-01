@@ -9,7 +9,8 @@ import { Sky } from './sky.js';
 import {
   lines, connect, route, models, ask, listPresets, savePreset, deletePreset, presetHome, download,
   connectAccount, disconnectAccount, setRemember, refreshAccount, openRouterMapping, saveOpenRouterMapping,
-  rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary,
+  rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary, recordBuilderUsage,
+  approveBuilderHardCap, clearBuilderApproval, builderHardCapState, ingestBuilderUsagePayload, canRecordBuilderUsage, syncBuilderUsageFromRelay,
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
@@ -605,8 +606,13 @@ $('askForm').onsubmit = async e => {
 function paintSpend() {
   const el = $('spend'); if (!el) return;
   const calls = lines.calls || 0, unpriced = lines.unpriced || 0;
-  el.textContent = calls ? `This visit: ${unpriced ? 'from ' : ''}${formatUSD(lines.spendMicros)} · ${calls} call${calls === 1 ? '' : 's'}` : 'This visit: $0.00';
-  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged.' : 'Estimated spend for this visit. Only connected accounts are charged. Click for cost dashboard.';
+  const b = (lines.builderLog || []).length;
+  el.textContent = calls || b
+    ? `This visit: ${unpriced ? 'from ' : ''}${formatUSD(lines.spendMicros)} · ${calls} call${calls === 1 ? '' : 's'}${b ? ` · builder ${b}` : ''}`
+    : 'This visit: $0.00';
+  el.title = unpriced ? 'Some calls did not report a price, so this is a lower bound. Only connected accounts are charged. Click for cost dashboard.' : 'Estimated spend for this visit. Only connected accounts are charged. Click for cost dashboard.';
+  // Threshold alerts (resident + builder). Safe: no keys/credentials.
+  try { maybeCostAlerts(costSummary(house.agents || []), getCostCaps()); } catch { /* no-op */ }
   paintCostBoard();
 }
 
@@ -628,6 +634,30 @@ function capBar(label, usedMicros, capUsd) {
   return `<div class="cap-row"><div class="cap-label">${esc(label)} <small>${formatUSD(usedMicros)} / $${capUsd.toFixed(2)} (${pct.toFixed(0)}%)</small></div><div class="cap-track"><div class="cap-fill" style="width:${Math.min(100,pct)}%;background:${color}"></div></div></div>`;
 }
 
+function maybeCostAlerts(s, caps) {
+  const flags = lines.costFlags || (lines.costFlags = {});
+  const checks = [
+    ['residentDay50', 'resident daily spend reached 50%', s.dayMicros, caps.residentDailyUsd * 1e6 * 0.5],
+    ['residentDay80', 'resident daily spend reached 80%', s.dayMicros, caps.residentDailyUsd * 1e6 * 0.8],
+    ['residentDay100', 'resident daily spend reached 100% (hard cap)', s.dayMicros, caps.residentDailyUsd * 1e6],
+    ['residentMonth80', 'resident 30d spend reached 80%', s.monthMicros, caps.residentMonthlyUsd * 1e6 * 0.8],
+    ['residentMonth100', 'resident 30d spend reached 100% (hard cap)', s.monthMicros, caps.residentMonthlyUsd * 1e6],
+    ['builderDay50', 'builder/OpenCode daily spend reached 50%', s.builder?.dayMicros||0, caps.builderDailyUsd * 1e6 * 0.5],
+    ['builderDay80', 'builder/OpenCode daily spend reached 80%', s.builder?.dayMicros||0, caps.builderDailyUsd * 1e6 * 0.8],
+    ['builderDay100', 'builder/OpenCode daily spend reached 100% (hard cap)', s.builder?.dayMicros||0, caps.builderDailyUsd * 1e6],
+    ['builderMonth80', 'builder/OpenCode 30d spend reached 80%', s.builder?.monthMicros||0, caps.builderMonthlyUsd * 1e6 * 0.8],
+    ['builderMonth100', 'builder/OpenCode 30d spend reached 100% (hard cap)', s.builder?.monthMicros||0, caps.builderMonthlyUsd * 1e6],
+  ];
+  for (const [key, label, used, threshold] of checks) {
+    if (threshold > 0 && used >= threshold && !flags[key]) {
+      flags[key] = { at: Date.now(), label, used };
+      addToBoard('system', `Cost alert: ${label}. used=${formatUSD(used)} threshold=${formatUSD(threshold)}. (local estimate; no keys/credentials)`, 'cost');
+      toast(`Cost alert: ${label}`);
+      try { localStorage.setItem('phalanstere.costLedger.v1', JSON.stringify({ v:1, log:(lines.log||[]).slice(-200), builderLog:(lines.builderLog||[]).slice(-200), costFlags: lines.costFlags||{} })); } catch {}
+    }
+  }
+}
+
 function paintCostBoard() {
   const out = $('costOut'); if (!out) return;
   const s = costSummary(house.agents || []);
@@ -637,24 +667,25 @@ function paintCostBoard() {
   const caps = getCostCaps();
   const residentDay = s.dayMicros || 0;
   const residentMonth = s.monthMicros || 0;
-  // Builder/OpenCode usage is tracked outside phalanstere (this app only sees resident LLM calls).
-  const builderDay = 0, builderMonth = 0;
+  const builderDay = s.builder?.dayMicros || 0;
+  const builderMonth = s.builder?.monthMicros || 0;
+  const builderMicros = s.builder?.micros || 0;
 
   const head = `<div class="cost-kpis">
     <span><b>${s.calls}</b> resident calls</span>
     <span><b>${s.unpriced ? 'from ' : ''}${formatUSD(s.micros)}</b> resident total (visit)</span>
     <span><b>${muse ? formatUSD(muse.micros) : '$0.00'}</b> Clio/Muse</span>
     <span><b>${zordon ? formatUSD(zordon.micros) : '$0.00'}</b> Zordon</span>
-    <span><b>$0.00</b> Builder/OpenCode (separate)</span>
+    <span><b>${formatUSD(builderMicros)}</b> Builder/OpenCode (separate)</span>
   </div>
   <p class="sub">Rates: Muse Spark estimate $1.25/M input, $0.15/M cached input, $4.25/M output (used when provider does not return billed cost). Muse Code flat $5/month is separate from metered API usage. No API keys or billing credentials are shown/exported.</p>`;
 
   const capsHtml = `<div class="caps">
     ${capBar('Residents daily', residentDay, caps.residentDailyUsd)}
     ${capBar('Residents monthly (30d)', residentMonth, caps.residentMonthlyUsd)}
-    ${capBar('Builder/OpenCode daily (external)', builderDay, caps.builderDailyUsd)}
-    ${capBar('Builder/OpenCode monthly (external)', builderMonth, caps.builderMonthlyUsd)}
-    <details class="cost-caps-edit"><summary>Edit caps</summary>
+    ${capBar('Builder/OpenCode daily', builderDay, caps.builderDailyUsd)}
+    ${capBar('Builder/OpenCode monthly (30d)', builderMonth, caps.builderMonthlyUsd)}
+    <details class="cost-caps-edit"><summary>Edit caps / add builder entry</summary>
       <div class="cap-edit-grid">
         <label>Resident daily $<input id="capResDay" type="number" min="0" step="0.25" value="${caps.residentDailyUsd}"></label>
         <label>Resident monthly $<input id="capResMonth" type="number" min="0" step="0.5" value="${caps.residentMonthlyUsd}"></label>
@@ -662,7 +693,17 @@ function paintCostBoard() {
         <label>Builder monthly $<input id="capBldMonth" type="number" min="0" step="0.5" value="${caps.builderMonthlyUsd}"></label>
         <button type="button" id="capSave" class="ghost">Save caps</button>
       </div>
-      <p class="sub">Caps are local-only warnings (50/80/100%). Builder/OpenCode actual usage is tracked by OpenCode; this panel keeps it as a separate line item and never folds it into Clio/Zordon.</p>
+      <p class="sub">Caps are local-only warnings (50/80/100%). Builder/OpenCode usage is tracked separately and never folded into Clio/Zordon.</p>
+      <div class="cap-edit-grid" style="margin-top:10px">
+        <label>Builder task/handoff<input id="bTask" placeholder="OpenCode task name"></label>
+        <label>Model<input id="bModel" placeholder="model id"></label>
+        <label>Input tokens<input id="bIn" type="number" min="0" step="1" value="0"></label>
+        <label>Cached input tokens<input id="bCached" type="number" min="0" step="1" value="0"></label>
+        <label>Output tokens<input id="bOut" type="number" min="0" step="1" value="0"></label>
+        <label>Actual cost USD (optional)<input id="bUsd" type="number" min="0" step="0.000001" placeholder="leave blank for estimate"></label>
+        <button type="button" id="bAdd" class="ghost">Add builder/OpenCode entry</button>
+      </div>
+      <p class="sub">Use this for manual/imported OpenCode builder usage. Actual billed amount wins when provided; otherwise estimate uses provided rates/default Muse-style rates and is labeled estimate.</p>
     </details>
   </div>`;
 
@@ -670,19 +711,34 @@ function paintCostBoard() {
     rows.map(r => `<tr class="${(r.name||'').toLowerCase()==='clio'||(r.name||'').toLowerCase()==='muse'||(r.name||'').toLowerCase()==='zordon' ? 'cost-hl' : ''}"><td>${esc(r.name||'?')}</td><td>${esc(r.provider||'')}</td><td>${esc((r.last?.model||r.model||'')+'')}</td><td>${r.calls}</td><td>${r.inputTokens||0}</td><td>${r.cachedInputTokens||0}</td><td>${r.outputTokens||0}</td><td>${formatUSD(r.micros)}</td><td>${formatUSD(r.dayMicros||0)} / ${formatUSD(r.monthMicros||0)}</td><td>${r.last ? (r.last.known?formatUSD(r.last.micros):'n/a') : '—'}</td></tr>`).join('')
   }</tbody></table>` : '<p class="sub">No resident LLM calls recorded yet. Ask a resident or start a meeting to see Muse/Clio cost.</p>';
 
+  const bState = builderHardCapState(caps);
+  const builderRows = (s.builder?.log || []).slice(0,8);
+  const builder = `<details class="cost-log" ${builderRows.length?'open':''}><summary>Builder/OpenCode ledger (${s.builder?.calls||0} entries, separate)</summary>
+    <p class="sub">Builder status: ${bState.paused ? '<b style="color:#d35d6e">PAUSED at hard cap (approval required)</b>' : bState.over ? '<b style="color:#d3a43a">Over hard cap (approved)</b>' : '<b style="color:#54b37a">Within caps</b>'}. Builder usage is never folded into Clio/Zordon.</p>
+    <div class="bar" style="margin:6px 0 8px">
+      <button type="button" id="bSync" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808 for OpenCode ingestion"' : ''}>Sync OpenCode sessions</button>
+      <button type="button" id="bApprove" class="ghost"${!bState.over || bState.approved ? ' disabled' : ''}>Approve builder over hard cap</button>
+      <button type="button" id="bClearApproval" class="ghost"${!bState.approved ? ' disabled' : ''}>Clear builder approval</button>
+    </div>
+    ${
+    builderRows.length ? `<table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model</th><th>In</th><th>Cached</th><th>Out</th><th>Cost</th></tr></thead><tbody>${builderRows.map(r=>`<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.task||'')}</td><td>${esc(r.model||'')}</td><td>${r.inputTokens??'-'}</td><td>${r.cachedInputTokens??'-'}</td><td>${r.outputTokens??'-'}</td><td>${r.known?formatUSD(r.micros):'n/a'}${r.estimated?' est':''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">No builder/OpenCode usage recorded yet. Add a manual/imported entry below to keep it separate from residents.</p>'
+  }</details>`;
+
   const recent = (s.log || []).slice(0, 12);
   const log = recent.length ? `<details class="cost-log"><summary>Recent resident calls (${recent.length})</summary><pre>${esc(recent.map(r => `${new Date(r.at).toLocaleTimeString()}  ${(r.name||'').padEnd(10)} ${String(r.provider||'').padEnd(10)} ${String(r.model||'').padEnd(24)} ${(r.known?formatUSD(r.micros):'n/a').padEnd(10)} in:${r.inputTokens ?? '-'} cached:${r.cachedInputTokens ?? '-'} out:${r.outputTokens ?? '-'}${r.estimated?' est':''}`).join('\n'))}</pre></details>` : '';
   const term = `<details class="cost-log"><summary>Terminal / ledger view</summary><pre>${esc([
-    '# phalanstere cost ledger (resident-only; builder/opencode separate)',
-    `visit_total=${formatUSD(s.micros)} calls=${s.calls} unpriced=${s.unpriced}`,
-    `day_total=${formatUSD(s.dayMicros||0)} month_30d=${formatUSD(s.monthMicros||0)}`,
-    `clio_muse=${muse?formatUSD(muse.micros):'$0.00'} zordon=${zordon?formatUSD(zordon.micros):'$0.00'} builder_opencode=$0.00(separate)`,
-    '---',
-    ...rows.map(r => `${(r.name||'').padEnd(10)} provider=${(r.provider||'').padEnd(10)} model=${(r.last?.model||r.model||'').padEnd(24)} calls=${String(r.calls).padEnd(3)} in=${r.inputTokens||0} cached=${r.cachedInputTokens||0} out=${r.outputTokens||0} cost=${formatUSD(r.micros)} day=${formatUSD(r.dayMicros||0)} month=${formatUSD(r.monthMicros||0)}`)
+    '# phalanstere cost ledger (resident vs builder separated)',
+    `resident_visit_total=${formatUSD(s.micros)} calls=${s.calls} unpriced=${s.unpriced}`,
+    `resident_day_total=${formatUSD(s.dayMicros||0)} resident_month_30d=${formatUSD(s.monthMicros||0)}`,
+    `clio_muse=${muse?formatUSD(muse.micros):'$0.00'} zordon=${zordon?formatUSD(zordon.micros):'$0.00'}`,
+    `builder_visit_total=${formatUSD(builderMicros)} builder_day=${formatUSD(builderDay)} builder_month_30d=${formatUSD(builderMonth)} (separate)`,
+    '--- resident ---',
+    ...rows.map(r => `${(r.name||'').padEnd(10)} provider=${(r.provider||'').padEnd(10)} model=${(r.last?.model||r.model||'').padEnd(24)} calls=${String(r.calls).padEnd(3)} in=${r.inputTokens||0} cached=${r.cachedInputTokens||0} out=${r.outputTokens||0} cost=${formatUSD(r.micros)} day=${formatUSD(r.dayMicros||0)} month=${formatUSD(r.monthMicros||0)}`),
+    '--- builder/opencode (separate) ---',
+    ...(s.builder?.log||[]).slice(0,20).map(r => `${new Date(r.at).toISOString()} task=${JSON.stringify(r.task||'')} model=${JSON.stringify(r.model||'')} in=${r.inputTokens??0} cached=${r.cachedInputTokens??0} out=${r.outputTokens??0} cost=${formatUSD(r.micros)}${r.estimated?' est':''}`)
   ].join('\n'))}</pre></details>`;
-  out.innerHTML = head + capsHtml + table + log + term;
+  out.innerHTML = head + capsHtml + table + builder + log + term;
 
-  // wire caps editor
   out.querySelector('#capSave')?.addEventListener('click', () => {
     const next = {
       residentDailyUsd: Number(out.querySelector('#capResDay')?.value || 0),
@@ -690,22 +746,49 @@ function paintCostBoard() {
       builderDailyUsd: Number(out.querySelector('#capBldDay')?.value || 0),
       builderMonthlyUsd: Number(out.querySelector('#capBldMonth')?.value || 0),
     };
-    setCostCaps(next);
-    paintCostBoard();
-    toast('Cost caps saved (local only).');
+    setCostCaps(next); paintCostBoard(); toast('Cost caps saved (local only).');
   });
+  out.querySelector('#bAdd')?.addEventListener('click', () => {
+    const capsNow = getCostCaps();
+    const st = builderHardCapState(capsNow);
+    if (st.paused) { toast('Builder/OpenCode is paused at hard cap. Approve to continue.'); return; }
+    const usd = out.querySelector('#bUsd')?.value;
+    recordBuilderUsage({
+      task: out.querySelector('#bTask')?.value || 'OpenCode task',
+      model: out.querySelector('#bModel')?.value || '',
+      inputTokens: Number(out.querySelector('#bIn')?.value || 0),
+      cachedInputTokens: Number(out.querySelector('#bCached')?.value || 0),
+      outputTokens: Number(out.querySelector('#bOut')?.value || 0),
+      micros: usd !== '' && usd != null ? Math.round(Number(usd) * 1e6) : null,
+      estimated: !(usd !== '' && usd != null),
+    });
+    paintCostBoard(); toast('Builder/OpenCode entry added (separate ledger).');
+  });
+  out.querySelector('#bSync')?.addEventListener('click', async () => {
+    const r = await syncBuilderUsageFromRelay(60);
+    paintSpend(); paintCostBoard();
+    toast(r.available ? `OpenCode ledger synced (${r.added} new session${r.added === 1 ? '' : 's'}).` : 'OpenCode ledger unavailable (start local relay on 127.0.0.1:8808).');
+  });
+  out.querySelector('#bApprove')?.addEventListener('click', () => { approveBuilderHardCap(); addToBoard('system', `Builder/OpenCode hard-cap override approved by visitor at ${new Date().toLocaleString()}.`, 'cost'); paintCostBoard(); toast('Builder hard-cap approved (local).'); });
+  out.querySelector('#bClearApproval')?.addEventListener('click', () => { clearBuilderApproval(); paintCostBoard(); toast('Builder hard-cap approval cleared.'); });
 }
 
 function resetSpendMeter() {
   lines.spendMicros = 0; lines.calls = 0; lines.unpriced = 0; lines.lastUsed = {}; lines.log = [];
+  lines.builderLog = [];
+  lines.costFlags = {};
+  try { localStorage.removeItem('phalanstere.costLedger.v1'); } catch {}
   paintSpend();
   toast('Cost meter reset for this visit.');
 }
 
 function exportCostCsv() {
-  const rows = [['time','resident','provider','model','account','via','known','micros','usd_est','input_tokens','output_tokens']];
+  const rows = [['kind','time','name_or_task','provider_source','model','account','via','known','estimated','micros','usd_est','input_tokens','cached_input_tokens','output_tokens','note']];
   for (const r of (lines.log || [])) {
-    rows.push([new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.outputTokens ?? '']);
+    rows.push(['resident', new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', '']);
+  }
+  for (const r of (lines.builderLog || [])) {
+    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.note||'']);
   }
   const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')], {type:'text/csv'});
   const a = document.createElement('a');
@@ -1214,6 +1297,8 @@ async function start(saved) {
   if (saved?.draft) { draft = normalize(saved.draft).config; paintPanel(); }
   self.claude?.hot?.snapshot?.(() => ({ cfg, draft }));
   connect(onAccountChange, paintSpend);
+  // If local relay is running, ingest recent OpenCode builder sessions once on start.
+  if (lines.relay) { syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {}); }
   if (!fromShare) maybeTour();
   loop();
 }
