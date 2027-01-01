@@ -68,6 +68,7 @@ def providers():
         "perplexity": {"kind": "openai", "base": env("PERPLEXITY_BASE_URL") or "https://api.perplexity.ai", "key": env("PERPLEXITY_API_KEY")},
         "cohere": {"kind": "openai", "base": env("COHERE_BASE_URL") or "https://api.cohere.ai/compatibility/v1", "key": env("COHERE_API_KEY")},
         "mistral": {"kind": "openai", "base": env("MISTRAL_BASE_URL") or "https://api.mistral.ai/v1", "key": env("MISTRAL_API_KEY")},
+        "beam": {"kind": "ollama", "base": ollama_url(), "key": ""},
         "xai": {"kind": "openai", "base": "https://api.x.ai/v1", "key": env("XAI_API_KEY")},
         "google": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "key": env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")},
         "nvidia": {"kind": "openai", "base": env("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1", "key": env("NVIDIA_API_KEY")},

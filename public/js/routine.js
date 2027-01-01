@@ -72,6 +72,7 @@ function roleAffinity(role = '', name = '') {
   if (/private|note|local/.test(r)) { a.studio += 0.4; a.library += 0.2; }
   if (/deepseek|reasoning-out-loud|trash can/.test(r) || n === 'deepseek') { a.workshop += 0.7; a.library += 0.2; }
   if (/qwen/.test(r) || n === 'qwen') { a.workshop += 0.5; a.breakroom += 0.3; }
+  if (/beam|reflection beam/.test(r) || n === 'beam') { a.library += 0.8; a.conservatory += 0.4; a.studio += 0.2; }
   // Clio: library highest, meeting high, conservatory medium, kitchen medium-low, workshop low (scribe, attic library)
   if (n === 'clio' || /scribe of this phalanst|muse of history|attic library/i.test(r)) {
     a.library += 1.1; a.meeting += 0.8; a.conservatory += 0.35; a.kitchen += 0.2; a.music += 0.1; a.workshop += 0.05; a.studio += 0.2;

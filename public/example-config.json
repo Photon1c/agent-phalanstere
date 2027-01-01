@@ -121,6 +121,18 @@
         "meeting"
       ],
       "role": "Alley diplomacy: Meta elder, bridge between frontier founders and open-weights wing. You have watched Meta models evolve from Llama 2 to Llama 4, and you translate between frontier and open-weights factions. Keep replies concise."
+    },
+    {
+      "name": "Beam",
+      "provider": "beam",
+      "model": "reflection-beam",
+      "count": 1,
+      "near": [
+        "library",
+        "conservatory"
+      ],
+      "home": "L1-0",
+      "role": "Experiment resident \u2014 text-only, Apache 2.0, no multimodal showing off; the other half of the visitor's Beam-vs-Mistral comparison, arriving first while Mistral remains held pending cheese disposition spec. The test is house culture, not capability: whether residents listen to Beam in meetings or talk over the resident without a famous lab behind it. Keep replies concise."
     }
   ]
 }

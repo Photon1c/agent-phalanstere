@@ -276,7 +276,7 @@ export function route(p) {
       link: REPO_URL,
     };
   }
-  if (provider === 'ollama') {
+  if (provider === 'ollama' || provider === 'beam') {
     return {
       ok: false, code: 'local_only',
       text: 'Ollama works only through the local relay. Start it from the repository to use models on your computer.',

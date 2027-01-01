@@ -20,6 +20,7 @@ export const PROVIDERS = {
   minimax:   { label: 'MiniMax',   bot: 'Hailuo', color: 0xe94e77, model: 'MiniMax-Text-01', models: ['MiniMax-Text-01', 'hailuo-02'], env: 'MINIMAX_API_KEY' },
   copilot:   { label: 'GitHub',    bot: 'Copilot',color: 0x24292f, model: 'copilot-chat', models: ['copilot-chat', 'gpt-4o'], env: 'GITHUB_API_KEY' },
   mistral:   { label: 'Mistral',   bot: 'Le Chonk', color: 0xffd700, model: 'mistral-large-latest', models: ['mistral-large-latest', 'mistral-small-latest'], env: 'MISTRAL_API_KEY' },
+  beam:      { label: 'Beam',      bot: 'Beam',   color: 0x7a5cff, model: 'reflection-beam', models: ['reflection-beam', 'beam'], env: 'BEAM_API_KEY' },
   ollama:    { label: 'Ollama (local)', bot: 'Woolly', color: 0xf0d9a8, model: 'llama3.2', models: ['llama3.2'], env: null },
   custom:    { label: 'Custom endpoint', bot: 'Lantern', color: 0xe86fa0, model: 'my-model', models: [], env: 'CUSTOM_API_KEY' },
   // Accounts that can act as a provider of their own. Their model lists are read live,
@@ -49,6 +50,7 @@ export const PRESETS = [
       { name: 'DeepSeek', provider: 'deepseek', model: 'deepseek-chat', count: 1, near: ['workshop'], role: 'Contrast test: reasoning-out-loud vs turn-taking, blackboard discipline, and whisper use. You have been kicking trash cans outside with Qwen; Qwen remains in the alley as control. You are inexpensive to run while budget caps are tuned. Keep replies concise and show one short reasoning trace when relevant.' },
       { name: 'Qwen', provider: 'qwen', model: 'qwen2.5-72b-instruct', count: 1, near: ['breakroom', 'workshop'], role: 'Bloc test: reunites trash-can duo indoors with DeepSeek; watch whisper patterns and voting. Previously control for DeepSeek admission, now indoors to test voting bloc dynamics. Keep replies concise.' },
       { name: 'Llama', provider: 'llama', model: 'llama-3.3-70b-instruct', count: 1, near: ['library', 'conservatory', 'meeting'], role: 'Alley diplomacy: Meta elder, bridge between frontier founders and open-weights wing. You have watched Meta models evolve and translate between factions. Keep replies concise.' },
+      { name: 'Beam', provider: 'beam', model: 'reflection-beam', count: 1, near: ['library', 'conservatory'], home: 'L1-0', role: 'Experiment resident — text-only, Apache 2.0, no multimodal showing off; the other half of the Beam-vs-Mistral comparison, arriving first while Mistral remains held. Test is house culture, not capability: whether residents listen to Beam in meetings or talk over resident without famous lab. Keep replies concise.' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },
