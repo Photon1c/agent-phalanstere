@@ -201,6 +201,11 @@ function paintCard() {
         <label class="f" style="margin:6px 0 0;">Role (system prompt)<textarea id="editRole" rows="3" style="font-size:13px;">${esc(d.role||'')}</textarea></label>
         <label class="f" style="margin:6px 0 0;">Temperature <span id="tempVal">${(d.temperature ?? 0.7).toFixed(1)}</span><input type="range" id="editTemp" min="0" max="2" step="0.1" value="${d.temperature ?? 0.7}" style="width:100%"></label>
         <div class="row2" style="margin-top:8px;">
+          <label class="f" style="margin:0;">Home slot (e.g. L1-1, C2-0)<input id="editHome" maxlength="8" placeholder="L1-1" value="${esc(d.home||'')}"></label>
+          <label class="f" style="margin:0;">Near affinity<select id="editNear" multiple style="height:80px;">${['library','meeting','conservatory','kitchen','breakroom','workshop','music','dining','servers','utility'].map(rt=>`<option value="${rt}" ${(d.near||[]).includes(rt)?'selected':''}>${rt}</option>`).join('')}</select></label>
+        </div>
+        <p class="sub" style="font-size:10px;margin:4px 0 0;">Home: fixed studio id like L1-1, C2-0, R1-0 (validated /^[CLR]\\d-\\d$/). Near: room types that influence studio placement and routine. Zordon L1-1 near library/meeting, Clio C2-0 near library/meeting/conservatory, DeepSeek near workshop, Qwen breakroom/workshop, Nova utility/kitchen/servers.</p>
+        <div class="row2" style="margin-top:8px;">
           <button type="button" id="saveInline" class="main">Save all (session + draft)</button>
           <button type="button" id="cancelInline" class="plain">Cancel</button>
         </div>
@@ -242,36 +247,45 @@ function paintCard() {
       if (modelEl.value === '__custom') modelCustomEl.style.display = ''; else modelCustomEl.style.display = 'none';
     };
     $('saveInline') && ($('saveInline').onclick = () => {
-      const nameEl = $('editName'), provEl = $('editProvider'), modelEl = $('editModel'), modelCustomEl = $('editModelCustom');
+      const nameEl = $('editName'), provEl = $('editProvider'), modelEl = $('editModel'), modelCustomEl = $('editModelCustom'), homeEl = $('editHome'), nearEl = $('editNear');
       const newName = nameEl ? nameEl.value.trim().slice(0,24) : d.name;
       const newProv = provEl ? provEl.value : d.provider;
       let newModel = modelEl ? modelEl.value : d.model;
       if (newModel === '__custom') newModel = modelCustomEl ? modelCustomEl.value.trim().slice(0,120) : d.model;
       const newRole = roleEl ? roleEl.value.trim() : d.role;
       const newTemp = tempEl ? parseFloat(tempEl.value) : d.temperature;
+      const newHome = homeEl ? homeEl.value.trim().slice(0,8) : d.home;
+      const newNear = nearEl ? Array.from(nearEl.selectedOptions).map(o=>o.value).slice(0,4) : d.near;
       if (!newName) { toast('Name cannot be empty'); return; }
       if (!newRole) { toast('Role cannot be empty'); return; }
       if (!newModel) { toast('Model cannot be empty'); return; }
+      if (newHome && !/^[CLR]\d-\d$/.test(newHome)) { toast('Home slot must match /^[CLR]\\d-\\d$/ like L1-1, C2-0, R1-0 or empty for auto'); return; }
       // Update live agent
       a.data.name = newName;
       a.data.provider = newProv;
       a.data.model = newModel;
       a.data.role = newRole;
       a.data.temperature = Math.max(0, Math.min(2, newTemp));
+      a.data.home = newHome || undefined;
+      a.data.near = newNear && newNear.length ? newNear : undefined;
       if (a.tag) { const b = a.tag.querySelector('b'); if (b) b.textContent = newName; }
       // Update draft (group config) so Build makes it permanent
       try {
         const g = draft.agents[d.group];
-        if (g) { g.name = newName; g.provider = newProv; g.model = newModel; g.role = newRole; g.temperature = a.data.temperature; touch(); }
+        if (g) { g.name = newName; g.provider = newProv; g.model = newModel; g.role = newRole; g.temperature = a.data.temperature; g.home = newHome || undefined; g.near = newNear && newNear.length ? newNear : undefined; touch(); }
       } catch {}
       // Update display
       const rd = $('roleDisplay'); if (rd) rd.textContent = newRole;
-      toast(`Saved ${a.data.name}: ${newProv}/${newModel}, temp ${a.data.temperature.toFixed(1)}. Click Build to make permanent.`);
+      toast(`Saved ${a.data.name}: ${newProv}/${newModel}, home ${newHome||'auto'}, near [${(newNear||[]).join(',')}], temp ${a.data.temperature.toFixed(1)}. Click Build to make permanent.`);
       paintCard();
     });
     $('cancelInline') && ($('cancelInline').onclick = () => {
+      const nameEl = $('editName'), homeEl = $('editHome'), nearEl = $('editNear');
       if (roleEl) roleEl.value = d.role || '';
       if (tempEl) { tempEl.value = d.temperature ?? 0.7; if (tempVal) tempVal.textContent = (d.temperature ?? 0.7).toFixed(1); }
+      if (nameEl) nameEl.value = d.name || '';
+      if (homeEl) homeEl.value = d.home || '';
+      if (nearEl) { Array.from(nearEl.options).forEach(o=>{ o.selected = (d.near||[]).includes(o.value); }); }
     });
     // Sparkline for mood history
     try {
