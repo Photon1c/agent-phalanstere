@@ -10,7 +10,7 @@ import {
   lines, connect, route, models, ask, listPresets, savePreset, deletePreset, presetHome, download,
   connectAccount, disconnectAccount, setRemember, refreshAccount, openRouterMapping, saveOpenRouterMapping,
   rankOpenRouterCandidates, estimateCall, groupEstimate, formatUSD, costSummary, recordBuilderUsage,
-  approveBuilderHardCap, clearBuilderApproval, builderHardCapState, ingestBuilderUsagePayload, canRecordBuilderUsage, syncBuilderUsageFromRelay,
+  approveBuilderHardCap, clearBuilderApproval, builderHardCapState, ingestBuilderUsagePayload, canRecordBuilderUsage, syncBuilderUsageFromRelay, syncBuilderDetailFromRelay,
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
@@ -634,6 +634,52 @@ function capBar(label, usedMicros, capUsd) {
   return `<div class="cap-row"><div class="cap-label">${esc(label)} <small>${formatUSD(usedMicros)} / $${capUsd.toFixed(2)} (${pct.toFixed(0)}%)</small></div><div class="cap-track"><div class="cap-fill" style="width:${Math.min(100,pct)}%;background:${color}"></div></div></div>`;
 }
 
+let builderDetailHour = '';
+
+function paintBuilderDetailHtml() {
+  const d = lines.builderDetail;
+  if (!d) return '<p class="sub">No drill-down loaded. Start the local relay on 127.0.0.1:8808 and click Load drill-down.</p>';
+  if (!d.available) return `<p class="sub">Drill-down unavailable${d.error ? ': ' + esc(String(d.error)) : ''}.</p>`;
+  const n = v => Math.round(v || 0).toLocaleString();
+  const paid = (d.byModel || []).find(r => r.model === 'meta/muse-spark-1.1');
+  let rates = '';
+  if (paid && paid.cachedInputTokens + paid.inputTokens > 0) {
+    const ci = paid.inputTokens * 1.25 / 1e6, cc = paid.cachedInputTokens * 0.15 / 1e6, co = (paid.outputTokens + paid.reasoningTokens) * 4.25 / 1e6;
+    const sum = ci + cc + co || 1;
+    rates = `<p class="sub">Muse Spark estimate split: input ${formatUSD(ci*1e6)} (${(ci/sum*100).toFixed(1)}%) · cached ${formatUSD(cc*1e6)} (${(cc/sum*100).toFixed(1)}%) · output+reasoning ${formatUSD(co*1e6)} (${(co/sum*100).toFixed(1)}%) · cache hit ${(paid.cachedInputTokens/(paid.cachedInputTokens+paid.inputTokens)*100).toFixed(1)}%.</p>`;
+  }
+  const kpis = `<div class="cost-kpis">
+    <span><b>${formatUSD((d.totalCost||0)*1e6)}</b> last ${d.days}d</span>
+    <span><b>${n(d.calls)}</b> assistant calls</span>
+    <span><b>${n((d.byModel || []).reduce((s,r)=>s+(r.cachedInputTokens||0),0))}</b> cached input tokens</span>
+  </div>`;
+  const modelRows = (d.byModel || []).map(r => `<tr><td>${esc(r.model)}</td><td>${r.calls}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.reasoningTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.cost||0)*1e6)}</td></tr>`).join('');
+  const dayRows = (d.byDay || []).map(r => `<tr><td>${esc(r.day)}</td><td>${r.calls}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.reasoningTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.cost||0)*1e6)}</td></tr>`).join('');
+  const hours = (d.byHour || []).slice(0, 24);
+  if (builderDetailHour && !hours.some(r => r.hour === builderDetailHour)) builderDetailHour = '';
+  const hourOptions = `<option value=""${!builderDetailHour ? ' selected' : ''}>All hours</option>` +
+    hours.map(r => `<option value="${esc(r.hour)}"${builderDetailHour === r.hour ? ' selected' : ''}>${esc(r.hour)} · ${formatUSD((r.cost||0)*1e6)} (${r.calls})</option>`).join('');
+  const shownCalls = (d.topCalls || []).filter(r => !builderDetailHour || String(r.time || '').startsWith(builderDetailHour));
+  const topRows = shownCalls.map(r => `<tr><td>${esc(r.time)}</td><td>${esc(r.task||'')}</td><td>${esc(r.model)}</td><td>${n(r.inputTokens)}</td><td>${n(r.outputTokens)}</td><td>${n(r.cachedInputTokens)}</td><td>${formatUSD((r.costUsd||0)*1e6)}</td></tr>`).join('');
+  const tables = `<table class="cost-table"><thead><tr><th>Model</th><th>Calls</th><th>In</th><th>Out</th><th>Reasoning</th><th>Cached in</th><th>Cost</th></tr></thead><tbody>${modelRows}</tbody></table>
+    <details class="cost-log"><summary>By day</summary><table class="cost-table"><thead><tr><th>Day</th><th>Calls</th><th>In</th><th>Out</th><th>Reasoning</th><th>Cached in</th><th>Cost</th></tr></thead><tbody>${dayRows}</tbody></table></details>
+    <details class="cost-log" open><summary>Top paid calls (${shownCalls.length})</summary>
+      <div class="bar" style="margin:6px 0 8px"><label>Hour <select id="detailHour">${hourOptions}</select></label></div>
+      <table class="cost-table"><thead><tr><th>Time</th><th>Task</th><th>Model</th><th>In</th><th>Out+rsn</th><th>Cached in</th><th>Cost</th></tr></thead><tbody>${topRows}</tbody></table>
+    </details>`;
+  const term = `<details class="cost-log"><summary>Drill-down terminal view</summary><pre>${esc([
+    `# opencode token drill-down (last ${d.days}d; builder only, no message text)`,
+    `total=${formatUSD((d.totalCost||0)*1e6)} calls=${d.calls}`,
+    '--- by model ---',
+    ...(d.byModel||[]).map(r => `${r.model.padEnd(28)} calls=${String(r.calls).padEnd(4)} in=${r.inputTokens} out=${r.outputTokens} rsn=${r.reasoningTokens} cache_read=${r.cachedInputTokens} cost=${formatUSD((r.cost||0)*1e6)}`),
+    '--- by day ---',
+    ...(d.byDay||[]).map(r => `${r.day} calls=${r.calls} in=${r.inputTokens} out=${r.outputTokens} rsn=${r.reasoningTokens} cache_read=${r.cachedInputTokens} cost=${formatUSD((r.cost||0)*1e6)}`),
+    '--- top paid calls ---',
+    ...(d.topCalls||[]).map(r => `${r.time} ${r.model.padEnd(26)} in=${r.inputTokens} out=${r.outputTokens} cr=${r.cachedInputTokens} ${formatUSD((r.costUsd||0)*1e6)} task=${JSON.stringify(r.task||'')}`)
+  ].join('\n'))}</pre></details>`;
+  return kpis + rates + tables + term;
+}
+
 function maybeCostAlerts(s, caps) {
   const flags = lines.costFlags || (lines.costFlags = {});
   const checks = [
@@ -737,7 +783,33 @@ function paintCostBoard() {
     '--- builder/opencode (separate) ---',
     ...(s.builder?.log||[]).slice(0,20).map(r => `${new Date(r.at).toISOString()} task=${JSON.stringify(r.task||'')} model=${JSON.stringify(r.model||'')} in=${r.inputTokens??0} cached=${r.cachedInputTokens??0} out=${r.outputTokens??0} cost=${formatUSD(r.micros)}${r.estimated?' est':''}`)
   ].join('\n'))}</pre></details>`;
-  out.innerHTML = head + capsHtml + table + builder + log + term;
+  const detail = `<details class="cost-log"><summary>OpenCode token drill-down (per-message aggregates)</summary>
+    <div class="bar" style="margin:6px 0 8px">
+      <label>Window <select id="detailDays"><option value="2"${lines.builderDetail?.days === 2 ? " selected" : ""}>2 days</option><option value="7"${lines.builderDetail?.days === 7 ? " selected" : ""}>7 days</option><option value="30"${lines.builderDetail?.days === 30 ? " selected" : ""}>30 days</option></select></label>
+      <button type="button" id="detailLoad" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808"' : ''}>Load drill-down</button>
+    </div>
+    <div id="builderDetailOut">${paintBuilderDetailHtml()}</div>
+  </details>`;
+  out.innerHTML = head + capsHtml + table + builder + log + term + detail;
+
+  const bindBuilderDetail = () => {
+    out.querySelector('#detailHour')?.addEventListener('change', e => {
+      builderDetailHour = e.target.value || '';
+      const box = out.querySelector('#builderDetailOut');
+      if (box) box.innerHTML = paintBuilderDetailHtml();
+      bindBuilderDetail();
+    });
+  };
+  bindBuilderDetail();
+
+  out.querySelector('#detailLoad')?.addEventListener('click', async () => {
+    const days = Number(out.querySelector('#detailDays')?.value || 2);
+    const r = await syncBuilderDetailFromRelay(days, 10);
+    builderDetailHour = '';
+    const box = out.querySelector('#builderDetailOut');
+    if (box) { box.innerHTML = paintBuilderDetailHtml(); bindBuilderDetail(); }
+    toast(r.available ? `OpenCode drill-down loaded for ${days} day${days === 1 ? '' : 's'}.` : ('Drill-down unavailable: ' + (r.error || 'start the local relay')));
+  });
 
   out.querySelector('#capSave')?.addEventListener('click', () => {
     const next = {
@@ -1298,7 +1370,10 @@ async function start(saved) {
   self.claude?.hot?.snapshot?.(() => ({ cfg, draft }));
   connect(onAccountChange, paintSpend);
   // If local relay is running, ingest recent OpenCode builder sessions once on start.
-  if (lines.relay) { syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {}); }
+  if (lines.relay) {
+    syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {});
+    syncBuilderDetailFromRelay(2, 10).then(r => { if (r.available) paintCostBoard(); }).catch(() => {});
+  }
   if (!fromShare) maybeTour();
   loop();
 }

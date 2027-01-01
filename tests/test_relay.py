@@ -281,6 +281,40 @@ class RelayTests(unittest.TestCase):
                 status, _, _ = self.request("GET", "/api/builder-usage", headers={"Origin": "http://evil.example"})
             self.assertEqual(status, 403)
 
+    def test_builder_usage_detail_returns_aggregates_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            db = home / ".local/share/opencode/opencode.db"
+            db.parent.mkdir(parents=True)
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE session_v2 (id TEXT, title TEXT, model TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, time_created INTEGER, time_updated INTEGER)")
+            con.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)")
+            now = int(__import__("time").time() * 1000)
+            con.execute("INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        ("ses_mock", "Small OpenCode task", '{"id":"big-pickle","providerID":"opencode"}', 0.005, 100, 20, 5, 50, 0, now - 1000, now))
+            con.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                        ("msg_mock", "ses_mock", "assistant", 1, now - 1000, now - 1000,
+                         json.dumps({"model": {"id": "muse-spark-1.1", "providerID": "meta"}, "cost": 0.005,
+                                     "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 50, "write": 0}},
+                                     "content": [{"type": "text", "text": "SECRET_MESSAGE_TEXT"}]})))
+            con.commit()
+            con.close()
+            with mock.patch.object(relay.Path, "home", return_value=home):
+                status, _, body = self.request("GET", "/api/builder-usage/detail?days=2&top=5")
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data["available"], True)
+            self.assertEqual(data["totalCost"], 0.005)
+            self.assertEqual(data["byModel"][0]["model"], "meta/muse-spark-1.1")
+            self.assertEqual(data["byModel"][0]["reasoningTokens"], 5)
+            self.assertEqual(data["byModel"][0]["cachedInputTokens"], 50)
+            self.assertEqual(data["topCalls"][0]["task"], "Small OpenCode task")
+            self.assertNotIn("SECRET_MESSAGE_TEXT", body.decode())
+            self.assertNotIn("sk-", body.decode())
+            with mock.patch.object(relay.Path, "home", return_value=home):
+                status, _, _ = self.request("GET", "/api/builder-usage/detail", headers={"Origin": "http://evil.example"})
+            self.assertEqual(status, 403)
+
     def test_create_and_delete_preset_in_the_local_presets_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = relay.PRESETS

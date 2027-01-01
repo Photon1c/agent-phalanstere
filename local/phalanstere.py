@@ -15,6 +15,7 @@ file beside this script, and are never sent to the browser.
     CUSTOM_API_KEY     optional
 """
 import argparse
+import collections
 import json
 import os
 import re
@@ -304,6 +305,63 @@ def opencode_usage(limit=100):
         return {"available": False, "entries": [], "error": str(err)}
 
 
+def opencode_usage_detail(days=2, top=10):
+    """Read-only per-message OpenCode token/cost drill-down. Returns aggregates, never message text."""
+    db = Path.home() / ".local/share/opencode/opencode.db"
+    if not db.exists():
+        return {"available": False, "byModel": [], "byDay": [], "byHour": [], "topCalls": []}
+    days = max(0.25, min(30, float(days)))
+    top = max(1, min(50, int(top)))
+    cut = int((time.time() - days * 86400) * 1000)
+    def bucket():
+        return {"cost": 0.0, "calls": 0, "inputTokens": 0, "outputTokens": 0, "reasoningTokens": 0, "cachedInputTokens": 0}
+    def add(b, cost, inp, out, rsn, cr):
+        b["cost"] += cost; b["calls"] += 1
+        b["inputTokens"] += inp; b["outputTokens"] += out
+        b["reasoningTokens"] += rsn; b["cachedInputTokens"] += cr
+    models, by_day, by_hour = collections.defaultdict(bucket), collections.defaultdict(bucket), collections.defaultdict(bucket)
+    top_calls = []
+    try:
+        con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True, timeout=5)
+        try:
+            rows = con.execute("SELECT session_id, time_created, data FROM session_message WHERE time_created >= ?", (cut,)).fetchall()
+            titles = {r[0]: r[1] for r in con.execute("SELECT id, title FROM session_v2").fetchall()}
+        finally:
+            con.close()
+        for sid, tc, raw in rows:
+            try:
+                d = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            m = d.get("model")
+            if not m:
+                continue
+            tok = d.get("tokens") or {}
+            cache = tok.get("cache") or {}
+            cost = float(d.get("cost") or 0)
+            inp = int(tok.get("input") or 0); out = int(tok.get("output") or 0)
+            rsn = int(tok.get("reasoning") or 0); cr = int(cache.get("read") or 0)
+            model = f"{m.get('providerID','?')}/{m.get('id','?')}"
+            dt = time.strftime("%Y-%m-%d %H:%M", time.localtime(tc / 1000))
+            day = dt[:10]; hour = dt[:13] + ":00"
+            for table, key in ((models, model), (by_day, day), (by_hour, hour)):
+                add(table[key], cost, inp, out, rsn, cr)
+            if cost > 0:
+                top_calls.append({"at": tc, "time": dt, "sessionId": sid, "task": titles.get(sid, "OpenCode session"), "model": model, "costUsd": cost, "inputTokens": inp, "outputTokens": out + rsn, "cachedInputTokens": cr})
+        top_calls.sort(key=lambda x: -x["costUsd"])
+        return {
+            "available": True, "days": days, "since": cut,
+            "totalCost": sum(b["cost"] for b in models.values()),
+            "calls": sum(b["calls"] for b in models.values()),
+            "byModel": [dict(model=k, **v) for k, v in sorted(models.items(), key=lambda x: -x[1]["cost"])],
+            "byDay": [dict(day=k, **v) for k, v in sorted(by_day.items())],
+            "byHour": [dict(hour=k, **v) for k, v in sorted(by_hour.items(), key=lambda x: -x[1]["cost"])],
+            "topCalls": top_calls[:top],
+        }
+    except (sqlite3.Error, OSError, ValueError) as err:
+        return {"available": False, "byModel": [], "byDay": [], "byHour": [], "topCalls": [], "error": str(err)}
+
+
 def ready(name, p):
     if name == "ollama":
         try:
@@ -420,6 +478,11 @@ class Handler(SimpleHTTPRequestHandler):
         elif url.path == "/api/builder-usage":
             limit = int(parse_qs(url.query).get("limit", ["100"])[0] or 100)
             self.reply(opencode_usage(limit))
+        elif url.path == "/api/builder-usage/detail":
+            qs = parse_qs(url.query)
+            days = float(qs.get("days", ["2"])[0] or 2)
+            top = int(qs.get("top", ["10"])[0] or 10)
+            self.reply(opencode_usage_detail(days, top))
         elif url.path == "/api/presets":
             found = []
             for f in sorted(PRESETS.glob("*.json")) if PRESETS.exists() else []:

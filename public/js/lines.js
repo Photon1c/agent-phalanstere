@@ -26,6 +26,7 @@ export const lines = {
   spendMicros: 0, calls: 0, unpriced: 0, notice: null, lastUsed: {},
   log: [], // recent resident call records for cost dashboard/terminal
   builderLog: [], // manual/imported OpenCode builder usage (separate from residents)
+  builderDetail: null, // per-message drill-down from local relay (read-only aggregates)
   costFlags: {}, // threshold/approval flags (local only)
 };
 const KEY = 'phalanstere.presets.v1';
@@ -533,6 +534,17 @@ function saveCostState() {
   } catch { /* ignore */ }
 }
 loadCostState();
+
+export async function syncBuilderDetailFromRelay(days = 2, top = 10) {
+  if (!lines.relay) return { available: false };
+  try {
+    const res = await fetch(`api/builder-usage/detail?days=${encodeURIComponent(days)}&top=${encodeURIComponent(top)}`);
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j || !j.available) return { available: false, error: j?.error || 'Detail unavailable' };
+    lines.builderDetail = j;
+    return j;
+  } catch (e) { return { available: false, error: e?.message || 'Detail unavailable' }; }
+}
 
 export async function syncBuilderUsageFromRelay(limit = 60) {
   if (!lines.relay) return { available: false, added: 0, entries: [] };

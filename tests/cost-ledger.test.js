@@ -71,3 +71,23 @@ test('relay OpenCode ingestion dedupes sessions and carries only non-sensitive f
   assert.equal(L.costSummary([]).builder.log.length, 2);
   L.lines.relay = null;
 });
+
+test('relay drill-down detail loads read-only aggregates', async () => {
+  L.lines.relay = { providers: {} };
+  L.lines.builderDetail = null;
+  const payload = {
+    available: true, days: 2, totalCost: 49.205662, calls: 1167,
+    byModel: [{ model: 'meta/muse-spark-1.1', cost: 49.205662, calls: 728, inputTokens: 4693642, outputTokens: 291320, reasoningTokens: 79475, cachedInputTokens: 278418203 }],
+    byDay: [{ day: '2026-12-31', cost: 41.950443, calls: 798, inputTokens: 5051423, outputTokens: 289423, reasoningTokens: 86152, cachedInputTokens: 244581956 }],
+    byHour: [],
+    topCalls: [{ time: '12-31 23:59', task: 'Add muse agent', model: 'meta/muse-spark-1.1', costUsd: 0.785956, inputTokens: 625650, outputTokens: 916, cachedInputTokens: 0 }],
+  };
+  const urls = [];
+  globalThis.fetch = async (u) => { urls.push(String(u)); return jsonResponse(payload); };
+  const d = await L.syncBuilderDetailFromRelay(2, 10);
+  assert.equal(d.available, true);
+  assert.equal(L.lines.builderDetail.totalCost, 49.205662);
+  assert.equal(urls[0], 'api/builder-usage/detail?days=2&top=10');
+  assert.equal(JSON.stringify(d).includes('SECRET'), false);
+  L.lines.relay = null;
+});

@@ -9,6 +9,7 @@ Implements the follow-ups in `docs/cost-control.md`.
 - **Dedupe:** OpenCode sessions are keyed by `id`, so resync/reload never double-counts.
 - **Blackboard threshold alerts:** 50/80/100% cap crossings for resident and builder daily/monthly spend post a `cost` note to the blackboard and toast the visitor (no silent overruns). Alerts are one-shot per threshold and never include keys/credentials.
 - **Hard cap pause/approval:** At builder hard cap, builder ingestion/entry is paused and the dashboard shows **PAUSED at hard cap (approval required)** plus **Approve builder over hard cap** and **Clear builder approval** buttons. Approval is local and logged to the blackboard.
+- **Per-message drill-down:** Local relay `GET /api/builder-usage/detail?days=2&top=10` reads `session_message` read-only and aggregates cost/tokens by model, day, and hour plus the top paid calls (timestamp, session task, model, input/output/reasoning/cached tokens, cost). Only numeric aggregates and session titles are returned — never message text or credentials. The cost dashboard's **OpenCode token drill-down** panel lets the visitor pick a 2/7/30-day window, load the detail, and filter top paid calls by hour. `local/opencode-usage.py` prints the same breakdown from the terminal.
 - **CSV export:** Resident and `builder_opencode` rows in one CSV, including cached input tokens; no credentials.
 - **Subscription separation:** Muse Code flat `$5/month` shown as a note, separate from metered API estimates.
 
@@ -18,5 +19,5 @@ The static Phalanstère app meters and gates its own builder ledger/ingestion. H
 
 ## Acceptance checks (mocked, no real provider calls in tests)
 
-- `npm test` (`node --test`): resident/builder ledger separation, hard-cap pause/approval, relay ingestion dedupe and privacy.
-- `npm run test:local`: relay `/api/builder-usage` reads only non-sensitive session cost/token fields and enforces host/origin checks.
+- `npm test` (`node --test`): resident/builder ledger separation, hard-cap pause/approval, relay ingestion dedupe and privacy, drill-down detail load.
+- `npm run test:local`: relay `/api/builder-usage` and `/api/builder-usage/detail` read only non-sensitive session cost/token fields and enforce host/origin checks.
