@@ -685,9 +685,10 @@ function capBar(label, usedMicros, capUsd) {
 }
 
 let builderDetailHour = '';
-let ledgerWindow = 'all';
+let ledgerWindow = '7d';
 let ledgerScale = 'linear';
 let ledgerHour = '';
+const detailDaysForWindow = w => w === 'today' ? 1 : w === '7d' ? 7 : 30;
 
 function builderTierBadge(model, provider = '') {
   const tier = builderModelTier(model, provider);
@@ -848,9 +849,10 @@ function paintCostBoard() {
     ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}`),
     `# ${ledger.subscriptionNote}`,
   ].join('\n'))}</pre></details>`;
+  const curDetailDays = lines.builderDetail?.days ?? detailDaysForWindow(ledgerWindow);
   const detail = `<details class="cost-log"><summary>OpenCode token drill-down (per-message aggregates)</summary>
     <div class="bar" style="margin:6px 0 8px">
-      <label>Window <select id="detailDays"><option value="2"${lines.builderDetail?.days === 2 ? ' selected' : ''}>2 days</option><option value="7"${lines.builderDetail?.days === 7 ? ' selected' : ''}>7 days</option><option value="30"${lines.builderDetail?.days === 30 ? ' selected' : ''}>30 days</option></select></label>
+      <label>Window <select id="detailDays"><option value="1"${curDetailDays === 1 ? ' selected' : ''}>1 day</option><option value="2"${curDetailDays === 2 ? ' selected' : ''}>2 days</option><option value="7"${curDetailDays === 7 ? ' selected' : ''}>7 days</option><option value="30"${curDetailDays === 30 ? ' selected' : ''}>30 days</option></select></label>
       <button type="button" id="detailLoad" class="ghost"${!lines.relay ? ' disabled title="Start the local relay on 127.0.0.1:8808"' : ''}>Load drill-down</button>
     </div>
     <div id="builderDetailOut">${paintBuilderDetailHtml()}</div>
@@ -858,8 +860,14 @@ function paintCostBoard() {
   out.innerHTML = ledgerHtml + capsEditHtml + builder + detail + term;
 
   out.querySelectorAll('[data-hl-window]').forEach(btn => btn.addEventListener('click', () => {
-    ledgerWindow = btn.dataset.hlWindow || 'all';
+    ledgerWindow = btn.dataset.hlWindow || '7d';
+    ledgerHour = '';
+    builderDetailHour = '';
     paintCostBoard();
+    if (lines.relay) {
+      const days = detailDaysForWindow(ledgerWindow);
+      syncBuilderDetailFromRelay(days, 10).then(r => { if (r.available) paintCostBoard(); }).catch(() => {});
+    }
   }));
   out.querySelectorAll('[data-hl-scale]').forEach(btn => btn.addEventListener('click', () => {
     ledgerScale = btn.dataset.hlScale === 'log' ? 'log' : 'linear';
@@ -976,7 +984,14 @@ function exportCostCsv() {
 
 function toggleCostBoard() {
   const d = $('costBoard'); if (!d) return;
-  if (d.open) d.close(); else { paintCostBoard(); d.showModal(); }
+  if (d.open) d.close(); else {
+    paintCostBoard();
+    d.showModal();
+    if (lines.relay && !lines.builderDetail?.available) {
+      syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {});
+      syncBuilderDetailFromRelay(detailDaysForWindow(ledgerWindow), 10).then(r => { if (r.available) paintCostBoard(); }).catch(() => {});
+    }
+  }
 }
 
 /* ---------- meeting room (F6) ---------- */
@@ -1489,12 +1504,13 @@ async function start(saved) {
   syncRoutine();
   if (saved?.draft) { draft = normalize(saved.draft).config; paintPanel(); }
   self.claude?.hot?.snapshot?.(() => ({ cfg, draft }));
-  connect(onAccountChange, paintSpend);
-  // If local relay is running, ingest recent OpenCode builder sessions once on start.
-  if (lines.relay) {
-    syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {});
-    syncBuilderDetailFromRelay(2, 10).then(r => { if (r.available) paintCostBoard(); }).catch(() => {});
-  }
+  connect(onAccountChange, paintSpend).then(() => {
+    // Once relay handshake completes, ingest recent OpenCode sessions & 7-day per-model drill-down.
+    if (lines.relay) {
+      syncBuilderUsageFromRelay(60).then(r => { if (r.added) { paintSpend(); paintCostBoard(); } }).catch(() => {});
+      syncBuilderDetailFromRelay(detailDaysForWindow(ledgerWindow), 10).then(r => { if (r.available) paintCostBoard(); }).catch(() => {});
+    }
+  });
   if (!fromShare) maybeTour();
   loop();
 }

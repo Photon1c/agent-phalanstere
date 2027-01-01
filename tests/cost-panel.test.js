@@ -200,3 +200,41 @@ test('dedupes builder sessions by id, applies window and hour filters, and enfor
   assert.equal(byHour.builder.bars.length, 1);
   assert.ok(byHour.hours.some(h => h.hour === targetHour));
 });
+
+test('OpenCode drill-down byModel populates Builder bars and byDay updates rolling caps', () => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  const builderDetail = {
+    available: true,
+    days: 7,
+    byModel: [
+      { model: 'meta/muse-spark-1.1', calls: 728, cost: 49.2057, inputTokens: 4693642, outputTokens: 291320, reasoningTokens: 79475, cachedInputTokens: 278418203 },
+      { model: 'opencode/big-pickle', calls: 826, cost: 0, inputTokens: 500000, outputTokens: 12000, reasoningTokens: 0, cachedInputTokens: 400000 },
+      { model: 'openrouter/z-ai/glm-5.3:free', calls: 45, cost: 0, inputTokens: 30000, outputTokens: 4000, reasoningTokens: 0, cachedInputTokens: 0 },
+    ],
+    byDay: [
+      { day: '2026-12-31', calls: 798, cost: 41.9504 },
+      { day: '2027-01-01', calls: 885, cost: 9.4601 },
+    ],
+    byHour: [{ hour: '01-01 14:00', calls: 12, cost: 0.5 }],
+    topCalls: [],
+  };
+
+  const ledger = P.buildHouseLedger({
+    residentLog: [],
+    builderLog: [],
+    builderDetail,
+    window: '7d',
+    caps: { builderDailyUsd: 2, builderMonthlyUsd: 10 },
+    tierApproved: false,
+    now,
+  });
+
+  assert.equal(ledger.builder.bars.length, 3);
+  assert.equal(ledger.builder.bars[0].key, 'meta/muse-spark-1.1');
+  assert.equal(ledger.builder.bars[0].violation, true);
+  assert.equal(ledger.builder.bars[1].key, 'opencode/big-pickle');
+  assert.equal(ledger.builder.bars[1].costLabel, '$0.00 — free');
+  assert.equal(ledger.builder.bars[2].costLabel, '$0.00 — free');
+  assert.equal(ledger.caps.builderDaily.warn, 'over');
+  assert.equal(ledger.caps.builderMonthly.warn, 'over');
+});

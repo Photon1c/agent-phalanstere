@@ -280,6 +280,62 @@ function aggregateSection(entries, { section, policy, tierApproved, basicRun }) 
   };
 }
 
+function detailToBuilderEntries(builderDetail, hour, now) {
+  if (!builderDetail?.available) return null;
+  if (hour && Array.isArray(builderDetail.topCalls) && builderDetail.topCalls.length) {
+    const prefix = String(hour).slice(0, 8); // "MM-DD HH"
+    return builderDetail.topCalls
+      .filter(c => String(c.time || '').startsWith(prefix))
+      .map(c => ({
+        at: now,
+        model: c.model || '',
+        provider: '',
+        calls: 1,
+        micros: Math.round((Number(c.costUsd) || 0) * 1e6),
+        known: true,
+        estimated: false,
+        inputTokens: Number(c.inputTokens) || 0,
+        cachedInputTokens: Number(c.cachedInputTokens) || 0,
+        outputTokens: Number(c.outputTokens) || 0,
+        reasoningTokens: 0,
+        fromRelay: true,
+      }));
+  }
+  if (!Array.isArray(builderDetail.byModel) || !builderDetail.byModel.length) return null;
+  return builderDetail.byModel.map(m => ({
+    at: now,
+    model: m.model || '',
+    provider: '',
+    calls: Math.max(1, Math.round(Number(m.calls) || 1)),
+    micros: Math.round((Number(m.cost) || 0) * 1e6),
+    known: true,
+    estimated: false,
+    inputTokens: Number(m.inputTokens) || 0,
+    cachedInputTokens: Number(m.cachedInputTokens) || 0,
+    outputTokens: Number(m.outputTokens) || 0,
+    reasoningTokens: Number(m.reasoningTokens) || 0,
+    fromRelay: true,
+  }));
+}
+
+function detailCapMicros(builderDetail, now) {
+  if (!builderDetail?.available || !Array.isArray(builderDetail.byDay) || !builderDetail.byDay.length) {
+    return { dayMicros: 0, monthMicros: 0 };
+  }
+  const d = new Date(now);
+  const pad = n => String(n).padStart(2, '0');
+  const todayStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const monthCutoff = now - 30 * 24 * 3600 * 1000;
+  let dayMicros = 0, monthMicros = 0;
+  for (const row of builderDetail.byDay) {
+    const micros = Math.max(0, Math.round((Number(row.cost) || 0) * 1e6));
+    if (row.day === todayStr) dayMicros += micros;
+    const parsed = Date.parse(`${row.day}T12:00:00Z`);
+    if (!Number.isFinite(parsed) || parsed >= monthCutoff) monthMicros += micros;
+  }
+  return { dayMicros, monthMicros };
+}
+
 export function buildHouseLedger({
   residentLog = [],
   builderLog = [],
@@ -303,7 +359,10 @@ export function buildHouseLedger({
   const resAll = Array.isArray(residentLog) ? residentLog.filter(Boolean) : [];
 
   const resFiltered = filterByWindowAndHour(resAll, cutoff, hour);
-  const bldFiltered = filterByWindowAndHour(dedupedBuilderAll, cutoff, hour);
+  const detailEntries = detailToBuilderEntries(builderDetail, hour, now);
+  const bldFiltered = detailEntries
+    ? [...detailEntries, ...filterByWindowAndHour(dedupedBuilderAll.filter(r => !r.fromRelay), cutoff, hour)]
+    : filterByWindowAndHour(dedupedBuilderAll, cutoff, hour);
 
   const residents = aggregateSection(resFiltered, { section: 'residents', policy, tierApproved: effectiveTierApproved, basicRun });
   const builder = aggregateSection(bldFiltered, { section: 'builder', policy, tierApproved: effectiveTierApproved, basicRun });
@@ -320,11 +379,12 @@ export function buildHouseLedger({
   const dayCutoff = now - 24 * 3600 * 1000;
   const monthCutoff = now - 30 * 24 * 3600 * 1000;
   const sumSince = (arr, cut) => arr.reduce((s, r) => s + ((Number.isFinite(+r.at) ? +r.at : now) >= cut && r.known !== false ? Math.max(0, Math.round(Number(r.micros) || 0)) : 0), 0);
+  const dCaps = detailCapMicros(builderDetail, now);
 
   residents.dayMicros = sumSince(resAll, dayCutoff);
   residents.monthMicros = sumSince(resAll, monthCutoff);
-  builder.dayMicros = sumSince(dedupedBuilderAll, dayCutoff);
-  builder.monthMicros = sumSince(dedupedBuilderAll, monthCutoff);
+  builder.dayMicros = Math.max(sumSince(dedupedBuilderAll, dayCutoff), dCaps.dayMicros);
+  builder.monthMicros = Math.max(sumSince(dedupedBuilderAll, monthCutoff), dCaps.monthMicros);
 
   const capSummary = {
     residentDaily: capStatus(residents.dayMicros, caps.residentDailyUsd ?? 1),
