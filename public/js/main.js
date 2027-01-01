@@ -13,7 +13,7 @@ import {
 } from './lines.js';
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
-import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal } from './routine.js';
+import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal, dailyScheduleForAgent } from './routine.js';
 import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
@@ -172,6 +172,12 @@ function paintCard() {
           <canvas id="moodSpark" width="300" height="60" style="width:100%;height:60px;background:#1a1a2e;border-radius:6px;display:block;"></canvas>
           <div id="moodLabels" style="display:flex;gap:8px;font-size:10px;opacity:0.7;margin-top:2px;"><span style="color:#2ebf5a">● energy</span><span style="color:#5a7dff">● social</span><span style="color:#8a2be2">● focus</span><button type="button" id="exportMood" class="plain" style="margin-left:auto;font-size:10px;">⬇️ Export CSV</button></div>
           <div id="moodHistoryText" style="font-size:10px;opacity:0.6;max-height:60px;overflow-y:auto;margin-top:4px;">${(rstate.moodHistory||[]).slice(-10).reverse().map(h=>`${new Date(h.at).toLocaleTimeString()} ${esc(h.mood)} (${esc(h.intention||'')})`).join('<br>')}</div>
+        </div>
+        <div style="margin-top:10px;">
+          <label class="f" style="margin:0;">🕰️ Daily rhythm — ${(() => { const h = Math.floor((routine?.getHour?.() ?? 12)); const ph = (typeof phaseForHour !== 'undefined' ? phaseForHour(h).name : 'unknown'); return `now ${h}:00 ${ph}`; })()} (Fourier phases)</label>
+          <canvas id="rhythmChart" width="300" height="80" style="width:100%;height:80px;background:#101020;border-radius:6px;display:block;"></canvas>
+          <div id="rhythmLabels" style="font-size:9px;opacity:0.6;display:flex;justify-content:space-between;margin-top:2px;"><span>0h night</span><span>6h morning</span><span>12h midday</span><span>17h meeting</span><span>22h late</span></div>
+          <div style="font-size:10px;opacity:0.7;margin-top:2px;">Blacklisted for now: Perplexity/Sonar ($17/mo), Mistral Large 4 (~$12/mo cheese), Kimi (security), Cohere (pricing) — per openclaw-report.md. Intake paused at 16 until rhythm established (governance).</div>
         </div>
         <div class="row2" style="margin-top:10px;">
           <button type="button" id="actRest" title="Boost energy + send to studio">🛋️ Rest</button>
@@ -339,6 +345,59 @@ function paintCard() {
           ctx.fillStyle = '#fff';
           ctx.beginPath(); ctx.arc(x,y,2,0,Math.PI*2); ctx.fill();
         });
+      }
+    } catch (e) { /* ignore */ }
+    // Rhythm chart: daily schedule (Fourier phases + target rooms)
+    try {
+      const rCanvas = $('rhythmChart');
+      if (rCanvas && rstate) {
+        const ctx = rCanvas.getContext('2d');
+        const w = rCanvas.width, h = rCanvas.height;
+        ctx.clearRect(0,0,w,h);
+        // Get daily schedule
+        const rooms = [...(house.rooms?.values?.() || [])];
+        const schedule = (typeof dailyScheduleForAgent !== 'undefined' ? dailyScheduleForAgent(a, rstate, rooms) : []);
+        if (schedule.length) {
+          // Phase colors
+          const phaseColors = { night: '#1a1a3a', morning: '#ffec99', work: '#a0c4ff', midday: '#ffd6a5', work2: '#a0c4ff', meeting: '#ffafcc', evening: '#c1f0c1', late: '#1a1a3a' };
+          // Draw phases background
+          schedule.forEach((entry) => {
+            const x = (entry.hour / 24) * w;
+            const nextX = ((entry.hour+1) / 24) * w;
+            ctx.fillStyle = phaseColors[entry.phase] || '#222';
+            ctx.globalAlpha = 0.5;
+            ctx.fillRect(x, 0, nextX - x, h * 0.4);
+            ctx.globalAlpha = 1;
+          });
+          // Draw target room labels
+          ctx.font = '8px JetBrains Mono';
+          ctx.fillStyle = '#aaa';
+          let lastType = '';
+          schedule.forEach((entry) => {
+            if (entry.targetType !== lastType) {
+              const x = (entry.hour / 24) * w;
+              ctx.fillText(entry.targetType.slice(0,6), x+1, h*0.35);
+              lastType = entry.targetType;
+            }
+          });
+          // Draw intention icons
+          const iconMap = { work: '🔧', socialize: '💬', read: '📚', rest: '🛋️', gather: '🍽️', unwind: '🎶', settle: '🏠' };
+          schedule.forEach((entry) => {
+            const x = (entry.hour / 24) * w + 2;
+            const y = h * 0.6;
+            ctx.fillText(iconMap[entry.intention] || '·', x, y);
+          });
+          // Current hour marker
+          const curH = (routine?.getHour?.() ?? 12);
+          const curX = (curH % 24) / 24 * w;
+          ctx.strokeStyle = '#2ebf5a'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(curX, 0); ctx.lineTo(curX, h); ctx.stroke();
+          ctx.fillStyle = '#2ebf5a'; ctx.font = 'bold 10px JetBrains Mono';
+          ctx.fillText(`now ${Math.floor(curH)}h`, curX+2, 10);
+        } else {
+          ctx.fillStyle = '#555'; ctx.font = '10px JetBrains Mono';
+          ctx.fillText('No schedule (enable autonomy)', 10, h/2);
+        }
       }
     } catch (e) { /* ignore */ }
     wireLineButtons(c); wireMapping(c, d);

@@ -536,6 +536,17 @@ export class Routine {
 
 function nextHour(hour, minutes) { return (((hour + minutes / 60) % 24) + 24) % 24; }
 
+export function dailyScheduleForAgent(agent, state, rooms, getHour = null) {
+  const schedule = [];
+  for (let h = 0; h < 24; h++) {
+    const phase = phaseForHour(h);
+    const intent = intentionFor(phase, state);
+    const target = roomForIntention(intent, phase, agent, rooms);
+    schedule.push({ hour: h, phase: phase.name, mood: phase.mood, intention: intent, targetType: target?.slot?.type || 'studio', targetLabel: target?.label || target?.slot?.type || 'studio' });
+  }
+  return schedule;
+}
+
 export { canSpend, noteSpend };
 
 export function normalizeRoutine(raw) {
