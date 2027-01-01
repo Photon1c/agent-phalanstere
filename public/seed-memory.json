@@ -54,5 +54,13 @@
     "text": "Decision: Add GLM as resident #13, revised intake after Beam #12. Studio R1-0 on circulation path library/workshop/conservatory. Reason: wing completion without Kimi, inherits does the open-weights wing cohere test. Conditions: one day routine, caps equal, journal expected. Perplexity/Sonar $17/mo, Qwen $20/mo, Kimi security, Cohere pricing opacity, Mistral cheese hold all still held.",
     "at": 1700000006000,
     "day": "2026-12-31"
+  },
+  {
+    "id": "decision-nova-007",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked), Clio (recorded)",
+    "text": "Decision: Add Nova as resident #14, after GLM #13. Studio L0-0 utility area, near utility/kitchen/servers. Reason: logistics test \u2014 quietly runs deliveries, rota, shared doc. Conditions: one day routine, caps equal, journal expected. Via OpenRouter amazon/nova-pro-v1 cheap, no direct AMAZON_API_KEY. Perplexity/Qwen/Kimi/Cohere/Mistral holds still.",
+    "at": 1700000007000,
+    "day": "2026-12-31"
   }
 ]

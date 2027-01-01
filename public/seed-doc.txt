@@ -7,3 +7,4 @@ House todo:
 - Clio (formerly Muse) renamed per decision 004; scribe role, attic library, ink-blue scroll, walks.
 - Beam admitted per blackboard decision 005; routine day in progress; Clio tracking first-meeting participation.
 - GLM admitted per decision 006 revised; open-weights wing now DeepSeek, Qwen (Ollama/OpenRouter), Llama (OpenRouter meta-llama), Beam (Ollama free local + Reflection fallback), GLM (OpenRouter free/cheap). Clio tracking open-weights coherence.
+- Nova admitted per decision 007; logistics test — quietly runs deliveries/rota/shared doc, via OpenRouter cheap.

@@ -146,6 +146,20 @@
       ],
       "home": "R1-0",
       "role": "Wing completion with GLM, inherits does the open-weights wing cohere test. Open-weights faction internal politics, Zhipu. Without Kimi, tests whether open-weights wing coheres. Keep replies concise."
+    },
+    {
+      "name": "Nova",
+      "provider": "amazon",
+      "model": "amazon/nova-pro-v1",
+      "count": 1,
+      "near": [
+        "utility",
+        "kitchen",
+        "servers"
+      ],
+      "home": "L0-0",
+      "role": "Logistics test: quietly runs deliveries, rota, and shared doc. You manage the invisible plumbing of the house \u2014 who brings what where, when. Keep replies concise and practical.",
+      "via": "openrouter"
     }
   ]
 }
