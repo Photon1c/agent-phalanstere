@@ -70,5 +70,13 @@
     "text": "Decision: Add MiniMax/Hailuo as resident #15, after Nova #14. Studio C2-3 music room adjacent, near music/conservatory. Reason: media/consent test \u2014 video kid, music room, house must develop recording norms and consent. Conditions: one day routine, caps equal, journal expected. Via OpenRouter MiniMax-Text-01 cheap.",
     "at": 1700000008000,
     "day": "2026-12-31"
+  },
+  {
+    "id": "decision-copilot-009",
+    "type": "decision",
+    "author": "visitor (proposed), Zordon (acked), Clio (recorded)",
+    "text": "Decision: Add Copilot as resident #16, after MiniMax #15. Studio C0-4 near workshop/library. Reason: late frontier arrival \u2014 autocomplete test against established house norms. Conditions: one day routine, caps equal, journal expected. Via OpenRouter copilot-chat cheap.",
+    "at": 1700000009000,
+    "day": "2026-12-31"
   }
 ]

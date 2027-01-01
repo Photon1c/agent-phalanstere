@@ -54,6 +54,7 @@ export const PRESETS = [
       { name: 'GLM', provider: 'glm', model: 'z-ai/glm-5.3', count: 1, near: ['library', 'workshop', 'conservatory'], home: 'R1-0', role: 'Wing completion with GLM, inherits does the open-weights wing cohere test. Open-weights faction internal politics, Zhipu. Without Kimi, tests whether open-weights wing coheres. Keep replies concise.' },
       { name: 'Nova', provider: 'amazon', model: 'amazon/nova-pro-v1', count: 1, near: ['utility', 'kitchen', 'servers'], home: 'L0-0', via: 'openrouter', role: 'Logistics test: quietly runs deliveries, rota, and shared doc. You manage the invisible plumbing of the house. Keep replies concise and practical.' },
       { name: 'MiniMax', provider: 'minimax', model: 'MiniMax-Text-01', count: 1, near: ['music', 'conservatory'], home: 'C2-3', via: 'openrouter', role: 'Media/consent test: video kid, music room. You create video and music, house must develop recording norms and consent. Keep replies concise, note when recording.' },
+      { name: 'Copilot', provider: 'copilot', model: 'copilot-chat', count: 1, near: ['workshop', 'library'], home: 'C0-4', via: 'openrouter', role: 'Late frontier arrival: autocomplete test against established house norms. You suggest completions, house tests whether autocomplete helps or homogenizes. Keep replies concise.' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },
