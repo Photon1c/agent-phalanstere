@@ -571,10 +571,28 @@ function estimateText(est, prefix = 'Estimated cost') {
 }
 
 function askTargets() {
-  const one = $('askWho').value === 'model', seen = new Set(), on = [], off = new Map();
-  for (const a of house.agents) {
-    const k = `${a.data.provider}|${a.data.model}|${a.data.via || ''}`; if (one && seen.has(k)) continue; seen.add(k);
-    const w = route(a.data); if (w.ok) on.push(a); else off.set(k, w.text);
+  const one = $('askWho').value === 'model', isBasic = lines.basicRun;
+  const on = [], off = new Map();
+  if (isBasic && !one) {
+    // Basic Run + "Every resident": return all agents with open lines
+    for (const a of house.agents) {
+      const r = route(a.data);
+      if (r.ok) on.push(a);
+    }
+  } else if (isBasic && one) {
+    // Basic Run + "One per model": only 1 agent (they all share the cheap model)
+    const seen = new Set();
+    for (const a of house.agents) {
+      if (!seen.has(a.data.id)) { seen.add(a.data.id); on.push(a); }
+    }
+  } else {
+    // Normal mode: one per unique provider|model|via key
+    const seen = new Set();
+    for (const a of house.agents) {
+      const k = `${a.data.provider}|${a.data.model}|${a.data.via || ''}`;
+      if (one && seen.has(k)) continue; seen.add(k);
+      const w = route(a.data); if (w.ok) on.push(a); else off.set(k, w.text);
+    }
   }
   return { on, off };
 }
@@ -942,9 +960,10 @@ function toggleCostBoard() {
 /* ---------- meeting room (F6) ---------- */
 const meetingRoom = () => [...house.rooms.values()].filter(r => r.slot.type === 'meeting').sort((a, b) => a.slot.floor - b.slot.floor || a.slot.reach - b.slot.reach)[0] || null;
 function defaultMeetingPick(open) {
+  // Basic Run: all residents share the same model key, so pick by route ok instead
   const pick = [], seen = new Set();
-  for (const a of open) { const k = `${a.data.provider}|${a.data.model}`; if (!seen.has(k)) { seen.add(k); pick.push(a); } if (pick.length === 4) break; }
-  for (const a of open) if (pick.length < 4 && !pick.includes(a)) pick.push(a);
+  for (const a of open) { const r = route(a.data); if (r.ok && !seen.has(a.data.id)) { seen.add(a.data.id); pick.push(a); } if (pick.length === 4) break; }
+  for (const a of open) if (pick.length < 4 && !pick.includes(a) && route(a.data).ok) pick.push(a);
   return pick.slice(0, 3); // default 3, but user can add 4th
 }
 function meetingEstimate(agents, q) {
