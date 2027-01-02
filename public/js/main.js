@@ -17,7 +17,7 @@ import {
 import { messageFor, accountUrl } from './messages.js';
 import { makeShareUrl, readShareHash } from './share.js';
 import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal, dailyScheduleForAgent } from './routine.js';
-import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
+import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc, loadInbox, addInboxEntry, updateInboxEntry, removeInboxEntry, expireInboxEntries, parseFileToClioMarker, stripFileToClioMarker, isWhisperContext, FILE_CAP_PER_DAY, FILE_INBOX_EXPIRE_DAYS } from './memory.js';
 import { buildHouseLedger, renderHouseLedgerHtml } from './cost-panel.js';
 import { AttentionController } from './attention.js';
 
@@ -41,6 +41,7 @@ let meetSel = null;
 let routine = null;
 let houseMemory = [];
 let sharedDoc = '';
+let houseInbox = [];
 let speakQueue = []; // { id, name, at }
 let currentSpeaker = null;
 $('repoLink').href = REPO_URL; $('aboutRepo').href = REPO_URL;
@@ -331,9 +332,19 @@ function paintCard() {
         <p class="sub" style="font-size:10px;margin-top:4px;">Saves name/provider/model/role/temp to current agent and draft. Click Build in left panel to make permanent. Provider color dot updates live. Temperature: 0 precise, 2 creative.</p>
       </div>
       <div class="row2"><button id="goHome">See studio</button><button id="editGroup">Edit resident</button><button id="inspectRefresh" class="plain">↻ Refresh</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
-      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="${steppedAway ? esc(d.name) + ' has stepped away' : 'Message ' + esc(d.name)}" ${steppedAway ? 'disabled' : ''}></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel" ${steppedAway ? 'disabled' : ''}>Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private · Board saves decisions</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
+      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="${steppedAway ? esc(d.name) + ' has stepped away' : 'Message ' + esc(d.name)}" ${steppedAway ? 'disabled' : ''}></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel" ${steppedAway ? 'disabled' : ''}>Whisper</button><button type="button" id="fileToClioChat" class="plain" title="File this conversation to Clio inbox (request to archive)">File to Clio</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private (unfileable) · Board saves decisions · File to Clio = archive request</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
-    $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('whisperTalk').onclick = () => { const t = $('say').value.trim(); if (t && !a.busy) talk(a, t, { private: true }); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
+    $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('whisperTalk').onclick = () => { const t = $('say').value.trim(); if (t && !a.busy) talk(a, t, { private: true }); }; $('fileToClioChat') && ($('fileToClioChat').onclick = () => {
+      const transcript = selectedTranscript(a);
+      if (!transcript) { toast('No non-whisper conversation to file.'); return; }
+      const note = prompt('Optional note for Clio (context/provenance):', '') || '';
+      const res = fileToClio({ author: a.data.name, text: transcript, reason: 'visitor file from chat', source: 'chat', sourceId: a.data.id, route: routeLabel(a.data), visitorNote: note });
+      if (res.ok) toast('Filed to Clio inbox (pending review).');
+      else if (res.error === 'cap') toast(`Filing cap reached for ${a.data.name} today (${FILE_CAP_PER_DAY}/house day).`);
+      else if (res.error === 'whisper') toast('Whispers cannot be filed to Clio.');
+      else if (res.error === 'duplicate') toast('Already filed to Clio.');
+      else toast('Could not file this conversation.');
+    }); $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
     $('stopTalk').onclick = () => a.abort?.abort();
     // Indicators actions
     const rs = routine?.stateFor?.(a);
@@ -656,12 +667,22 @@ async function talk(a, text, opts = {}) {
     return { error: 'Queued', queued: true };
   }
   if (sel?.agent === a && $('say')?.value.trim() === text) $('say').value = '';
-  a.messages.push({ role: 'user', content: text }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.dwell = 30; a.tag.classList.add('busy'); // don't toDesk immediately, keep agent in place so chat doesn't lose track (especially Zordon hovering)
+  a.messages.push({ role: 'user', content: text, ...(isPrivate ? { private: true } : {}) }); a.busy++; a.partial = ''; a.retryText = null; a.abort = new AbortController(); a.dwell = 30; a.tag.classList.add('busy'); // don't toDesk immediately, keep agent in place so chat doesn't lose track (especially Zordon hovering)
   paintLog(a); updateTalk(a); let out;
-  try { out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal); a.messages.push({ role: 'assistant', content: out.text || '(empty answer)' }); a.bubble = out.text; if (!isPrivate && out.text) addToBoard(a.data.name, `${a.data.name}: ${text} → ${out.text.slice(0,280)}`, 'note'); }
+  try {
+    out = await ask(a, withJournalContext(a, a.messages), t => { a.partial = t; paintLog(a); }, a.abort.signal);
+    const answer = out.text || '(empty answer)';
+    a.messages.push({ role: 'assistant', content: answer, ...(isPrivate ? { private: true } : {}) });
+    a.bubble = out.text;
+    if (!isPrivate && out.text) addToBoard(a.data.name, `${a.data.name}: ${text} → ${out.text.slice(0,280)}`, 'note');
+    if (!isPrivate && out.text) {
+      const marker = parseFileToClioMarker(answer);
+      if (marker) handleResidentFileMarker(a, answer, marker, { source: 'chat' });
+    }
+  }
   catch (e) {
     if (e?.name === 'AbortError') {
-      if (a.partial) { a.messages.push({ role: 'assistant', content: a.partial }); a.bubble = a.partial; }
+      if (a.partial) { a.messages.push({ role: 'assistant', content: a.partial, ...(isPrivate ? { private: true } : {}) }); a.bubble = a.partial; }
       a.messages.push({ role: 'note', content: 'Stopped.' }); out = { error: 'Stopped.' };
     } else {
       const info = messageFor(e); a.retryText = text;
@@ -1167,6 +1188,7 @@ function paintMeet() {
   $('meetGo').textContent = ready && est?.known ? `Start meeting · about ${formatUSD(est.micros)}` : 'Start meeting';
   $('meetStop').hidden = !meeting.running; $('meetStop').disabled = false;
   $('meetClose').disabled = meeting.running; $('meetText').disabled = meeting.running;
+  const fileBtn = $('meetFile'); if (fileBtn) { fileBtn.disabled = meeting.running || !String($('meetOut')?.textContent || '').trim(); }
 }
 async function startMeeting() {
   if (meeting.running) return;
@@ -1219,6 +1241,7 @@ async function startMeeting() {
     if (!sum.ok) return stopWith(sum.aborted ? 'Stopped before a summary was written.' : (sum.error || 'The summary could not be written.'));
     for (const a of chosen) a.messages.push({ role: 'note', content: `Meeting on “${q}”:\n${sum.text}` });
     addToBoard(chair.data.name, `Meeting: ${q} → ${sum.text.slice(0, 400)}`, 'meeting');
+    meeting.last = { question: q, chair: chair.data.name, transcript: $('meetOut')?.innerText || $('meetOut')?.textContent || '', at: Date.now() };
     toast('The meeting ended with one agreed answer (saved to Memory board).');
     meeting.running = false; meeting.abort = null; chosen.forEach(a => { a.dwell = 20; a.toDesk(); });
     paintMeet(); if (sel?.agent && !$('say')?.value) paintCard();
@@ -1421,8 +1444,88 @@ $('meetText').addEventListener('input', paintMeet);
 $('meetStop').onclick = () => meeting.abort?.abort();
 $('meetClose').onclick = () => { if (!meeting.running) $('meeting').close(); };
 $('meeting').addEventListener('cancel', e => { if (meeting.running) e.preventDefault(); });
+$('meetFile') && ($('meetFile').onclick = () => {
+  const transcript = String($('meetOut')?.innerText || $('meetOut')?.textContent || '').trim();
+  if (!transcript) { toast('No meeting transcript to file yet.'); return; }
+  const note = prompt('Optional note for Clio (meeting context):', '') || '';
+  const chair = meeting.last?.chair || 'chair';
+  const q = meeting.last?.question || $('meetText')?.value?.trim() || 'meeting';
+  const res = fileToClio({ author: 'Visitor', text: `Meeting: ${q}\nChair: ${chair}\n\n${transcript}`, reason: 'visitor file from meeting', source: 'meeting', sourceId: q.slice(0,80), route: `meeting:chair=${chair}`, visitorNote: note });
+  if (res.ok) toast('Meeting filed to Clio inbox (pending review).');
+  else if (res.error === 'cap') toast(`Filing cap reached for Visitor today (${FILE_CAP_PER_DAY}/house day).`);
+  else if (res.error === 'duplicate') toast('Already filed to Clio.');
+  else toast('Could not file this meeting.');
+});
 $('aboutBtn').onclick = () => $('about').showModal(); $('aboutClose').onclick = () => $('about').close();
 let toastT; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 3500 + t.length * 45); }
+function routeLabel(data) {
+  const r = route(data || {});
+  if (!r.ok) return 'no line';
+  if (r.via === 'relay') return `relay:${data?.provider || 'provider'}/${data?.model || ''}${lines.basicRun ? ' (basic-run forced)' : ''}`;
+  if (r.via === 'account') {
+    const prov = r.account || data?.provider || 'account';
+    const base = (lines.basicRun && prov === 'openrouter') ? (lines.basicRunModel ? `basic-run:${lines.basicRunModel}` : 'basic-run') : (data?.model || '');
+    return `${prov}:${base}${lines.basicRun ? ' (basic-run)' : ''}`;
+  }
+  return `${r.via || 'route'}:${data?.model || ''}`;
+}
+
+function conversationTranscript(agent) {
+  const msgs = (agent?.messages || []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && !m.private);
+  return msgs.map(m => `${m.role === 'user' ? 'Visitor' : (agent?.data?.name || 'Resident')}: ${String(m.content || '').trim()}`).join('\n\n').trim();
+}
+
+function selectedTranscript(agent) {
+  // Phase 1: no turn-selection UI; default to full non-whisper transcript.
+  return conversationTranscript(agent);
+}
+
+function fileToClio({ author, text, reason = '', source = 'chat', sourceId = '', route: routeStr = '', visitorNote = '' }) {
+  if (!text || !String(text).trim()) return { ok: false, error: 'empty' };
+  if (isWhisperContext(source, text)) return { ok: false, error: 'whisper' };
+  const res = addInboxEntry(cfg?.seed || 'house', { author, text, reason, source, sourceId, route: routeStr, visitorNote });
+  if (res.ok) { houseInbox = res.entries; paintMemory(); }
+  return res;
+}
+
+function handleResidentFileMarker(agent, answer, marker, { source = 'chat' } = {}) {
+  // Resident may file only their own words. Marker is attached to own message only.
+  const own = String(answer || '').trim();
+  if (!own) return { ok: false, error: 'empty' };
+  if (isWhisperContext(source, own)) { toast('Whispers cannot be filed to Clio.'); return { ok: false, error: 'whisper' }; }
+  const routeStr = routeLabel(agent?.data || {});
+  const res = fileToClio({
+    author: agent?.data?.name || 'resident',
+    text: own,
+    reason: marker.reason || 'resident marker',
+    source,
+    sourceId: agent?.data?.id || '',
+    route: routeStr,
+  });
+  if (res.ok) toast(`Filed to Clio inbox (${FILE_CAP_PER_DAY}/day cap).`);
+  else if (res.error === 'cap') toast(`Filing cap reached for ${agent?.data?.name || 'resident'} today (${FILE_CAP_PER_DAY}/house day).`);
+  else if (res.error === 'whisper') toast('Whispers cannot be filed to Clio.');
+  else if (res.error === 'duplicate') toast('Already filed to Clio.');
+  return res;
+}
+
+function acceptFiledItem(id) {
+  const item = (houseInbox || []).find(e => e && e.id === id);
+  if (!item) return;
+  const provenance = `Filed by ${item.author} (${item.source}${item.route ? `, ${item.route}` : ''})`;
+  addToBoard('Clio inbox', `${provenance}: ${item.text}`, item.source === 'meeting' ? 'meeting' : 'note');
+  houseInbox = updateInboxEntry(cfg?.seed || 'house', id, { status: 'accepted', resolvedAt: Date.now(), decision: 'accepted/promoted to board' });
+  paintMemory();
+  toast('Filed item accepted and promoted to the board.');
+}
+
+function dismissFiledItem(id) {
+  // Spec: dismiss removes; original conversation is never altered.
+  houseInbox = removeInboxEntry(cfg?.seed || 'house', id);
+  paintMemory();
+  toast('Filed item dismissed (removed from inbox).');
+}
+
 function paintMemory() {
   const box = $('memoryList'); if (!box) return;
   const list = houseMemory.slice(-30).reverse();
@@ -1436,7 +1539,29 @@ function paintMemory() {
   if (qEl) {
     const cur = currentSpeaker ? `${currentSpeaker.name} has the floor` : 'No one has the floor';
     const q = speakQueue.length ? `Queue: ${speakQueue.map(s=>esc(s.name)).join(' → ')}` : 'Queue empty';
-    qEl.innerHTML = `<p class="sub">${esc(cur)}. ${esc(q)}</p><p class="sub">Tip: whisper (side channel) sends only to one resident; meeting decisions auto-save to board.</p>`;
+    qEl.innerHTML = `<p class="sub">${esc(cur)}. ${esc(q)}</p><p class="sub">Tip: whisper (side channel) sends only to one resident; meeting decisions auto-save to board. Whispers cannot be filed to Clio.</p>`;
+  }
+  const inboxEl = $('fileInbox');
+  if (inboxEl) {
+    const pending = (houseInbox || []).filter(e => e && e.status === 'pending').slice().reverse();
+    const recent = (houseInbox || []).filter(e => e && e.status !== 'pending').slice(-10).reverse();
+    const render = (e) => {
+      const d = new Date(e.at || Date.now()).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+      const routeStr = e.route ? ` · route: ${esc(e.route)}` : '';
+      const reason = e.reason ? ` · reason: ${esc(e.reason)}` : '';
+      const note = e.visitorNote ? `<p class="sub">Visitor note: ${esc(e.visitorNote)}</p>` : '';
+      const actions = e.status === 'pending'
+        ? `<div class="row2"><button type="button" class="main" data-inbox-accept="${esc(e.id)}">Accept → board</button><button type="button" class="plain" data-inbox-dismiss="${esc(e.id)}">Dismiss</button></div>`
+        : `<p class="sub">Status: ${esc(e.status)}${e.decision ? ` · ${esc(e.decision)}` : ''}</p>`;
+      return `<div class="maprow" data-inbox-id="${esc(e.id)}"><b>🗂️ filed · ${esc(e.author)} <small>${esc(d)}</small></b><p class="sub">source: ${esc(e.source || 'chat')}${routeStr}${reason}</p><p>${esc(e.text)}</p>${note}${actions}</div>`;
+    };
+    inboxEl.innerHTML = `
+      <p class="sub">Filed inbox (${pending.length} pending). Filing is a request to archive; Clio/visitor edits. Nothing auto-promotes. Pending items expire after ${FILE_INBOX_EXPIRE_DAYS} house days.</p>
+      ${pending.length ? pending.map(render).join('') : '<p class="sub">No pending filed items.</p>'}
+      ${recent.length ? `<details><summary class="sub">Recent reviewed (${recent.length})</summary>${recent.map(render).join('')}</details>` : ''}
+    `;
+    inboxEl.querySelectorAll('[data-inbox-accept]').forEach(btn => btn.onclick = () => acceptFiledItem(btn.getAttribute('data-inbox-accept')));
+    inboxEl.querySelectorAll('[data-inbox-dismiss]').forEach(btn => btn.onclick = () => dismissFiledItem(btn.getAttribute('data-inbox-dismiss')));
   }
 }
 
@@ -1506,6 +1631,7 @@ function syncRoutine() {
   // Zordon reflection #1 & #4: load shared memory and doc that persist across reloads
   houseMemory = loadMemory(cfg.seed || 'house');
   sharedDoc = loadDoc(cfg.seed || 'house');
+  houseInbox = expireInboxEntries(cfg.seed || 'house');
   // Seed blackboard with decision 001 if empty (governance: decision before resident)
   if (!houseMemory.length) {
     fetch('./seed-memory.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(seed => {
