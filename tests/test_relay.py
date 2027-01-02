@@ -198,6 +198,16 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(hit["body"]["temperature"], 0.4)
         self.assertEqual(hit["body"]["max_tokens"], relay.Handler.max_tokens)
 
+        # OpenClaw double-prefixed openrouter/openrouter/free normalizes to openrouter/free for OpenRouter
+        payload_free = {
+            "provider": "openrouter", "model": "openrouter/openrouter/free", "system": "You are Sherlock.",
+            "messages": [{"role": "user", "content": "Status?"}],
+        }
+        status2, _, body2 = self.request("POST", "/api/chat", body=payload_free, headers={"Origin": self.base})
+        self.assertEqual(status2, 200)
+        hit2 = [r for r in UPSTREAM_LOG if r["path"] == "/openrouter/chat/completions"][-1]
+        self.assertEqual(hit2["body"]["model"], "openrouter/free")
+
     def test_chat_through_opencode_route_and_provider_name_is_the_only_selector(self):
         payload = {"provider": "opencode", "model": "paid-sonnet", "system": "S", "messages": [{"role": "user", "content": "Hi"}]}
         status, _, body = self.request("POST", "/api/chat", body=payload)

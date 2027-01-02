@@ -55,6 +55,7 @@ export const PRESETS = [
       { name: 'Nova', provider: 'amazon', model: 'amazon/nova-pro-v1', count: 1, near: ['utility', 'kitchen', 'servers'], home: 'L0-0', via: 'openrouter', role: 'Logistics test: quietly runs deliveries, rota, and shared doc. You manage the invisible plumbing of the house. Keep replies concise and practical.' },
       { name: 'MiniMax', provider: 'minimax', model: 'MiniMax-M4', count: 1, near: ['music', 'conservatory'], home: 'C2-3', role: 'MiniMax / Hailuo, resident #15. Media-capable resident; house recording and consent norms are being developed with her, not about her. Keep replies concise, note when recording.' },
       { name: 'Copilot', provider: 'copilot', model: 'copilot-chat', count: 1, near: ['workshop', 'library'], home: 'C0-4', via: 'openrouter', role: 'Late frontier arrival: autocomplete test against established house norms. You suggest completions, house tests whether autocomplete helps or homogenizes. Keep replies concise.' },
+      { name: 'Sherlock', provider: 'openrouter', model: 'openrouter/openrouter/free', count: 1, role: 'Technical systems detective. Sharp, methodical, darkly funny. Biased toward stability and safety. Answers concisely. Signs off with 🕵️‍♂️' },
     ] } },
   { name: 'All local', config: {
     name: 'Maison Ollama', seed: 1832, building: { floors: 2, centralBays: 5, wingBays: 0, agentsPerStudio: 1 }, rooms: { kitchen: 1, breakroom: 1, servers: 1, utility: 1 },

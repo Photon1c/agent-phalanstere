@@ -184,6 +184,13 @@
       ],
       "home": "C0-4",
       "role": "Late frontier arrival: autocomplete test against established house norms. You suggest completions, house tests whether autocomplete helps or homogenizes. Keep replies concise."
+    },
+    {
+      "name": "Sherlock",
+      "provider": "openrouter",
+      "model": "openrouter/openrouter/free",
+      "count": 1,
+      "role": "Technical systems detective. Sharp, methodical, darkly funny. Biased toward stability and safety. Answers concisely. Signs off with 🕵️‍♂️"
     }
   ]
 }

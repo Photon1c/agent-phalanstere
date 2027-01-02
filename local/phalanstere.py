@@ -243,6 +243,8 @@ def chat(p, model, system, messages, temperature, max_tokens):
             body["options"] = {"temperature": temperature}
         out = call(p["base"] + "/api/chat", body)
         return out.get("message", {}).get("content", ""), out.get("model", model)
+    if "openrouter" in (p.get("base") or "").lower() and model.startswith("openrouter/openrouter/"):
+        model = model[len("openrouter/"):]
     body = {"model": model, "messages": full, p.get("limit", "max_tokens"): max_tokens}
     if temperature is not None:
         body["temperature"] = temperature
