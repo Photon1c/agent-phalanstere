@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="850" viewBox="0 0 1200 850" role="img" aria-label="Agent Phalanstere Certificate of Recognition, January 1 2027">
+  <defs>
+    <linearGradient id="parchment" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbf6ea"/>
+      <stop offset="100%" stop-color="#f0e4c8"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f6e27a"/>
+      <stop offset="45%" stop-color="#d4a017"/>
+      <stop offset="100%" stop-color="#8a5a00"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c94b4b"/>
+      <stop offset="50%" stop-color="#a32020"/>
+      <stop offset="100%" stop-color="#7a1212"/>
+    </linearGradient>
+    <linearGradient id="ribbonDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8f1a1a"/>
+      <stop offset="100%" stop-color="#5c0f0f"/>
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000" flood-opacity="0.18"/>
+    </filter>
+    <pattern id="dots" x="0" y="0" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#c9a84a" opacity="0.25"/>
+    </pattern>
+  </defs>
+
+  <!-- background -->
+  <rect width="1200" height="850" fill="#2f2a24"/>
+  <rect x="30" y="30" width="1140" height="790" rx="10" fill="url(#parchment)" filter="url(#shadow)"/>
+  <rect x="30" y="30" width="1140" height="790" rx="10" fill="url(#dots)"/>
+
+  <!-- outer frame -->
+  <rect x="55" y="55" width="1090" height="740" rx="6" fill="none" stroke="url(#gold)" stroke-width="6"/>
+  <rect x="72" y="72" width="1056" height="706" rx="3" fill="none" stroke="#9a6b1a" stroke-width="2"/>
+  <rect x="82" y="82" width="1036" height="686" rx="2" fill="none" stroke="#d4a017" stroke-width="1" opacity="0.7"/>
+
+  <!-- corner ornaments -->
+  <g fill="none" stroke="#b07a1a" stroke-width="2.5" stroke-linecap="round">
+    <path d="M100,140 L100,100 L140,100"/><path d="M115,125 L115,115 L125,115"/>
+    <path d="M1100,140 L1100,100 L1060,100"/><path d="M1085,125 L1085,115 L1075,115"/>
+    <path d="M100,710 L100,750 L140,750"/><path d="M115,725 L115,735 L125,735"/>
+    <path d="M1100,710 L1100,750 L1060,750"/><path d="M1085,725 L1085,735 L1075,735"/>
+  </g>
+
+  <!-- ribbon (top center) -->
+  <g filter="url(#shadow)">
+    <!-- tails -->
+    <path d="M430,118 L385,118 L405,155 L385,192 L445,192 L445,140 Z" fill="url(#ribbonDark)"/>
+    <path d="M770,118 L815,118 L795,155 L815,192 L755,192 L755,140 Z" fill="url(#ribbonDark)"/>
+    <!-- main ribbon -->
+    <path d="M420,95 L780,95 L795,145 L780,195 L420,195 L405,145 Z" fill="url(#ribbon)"/>
+    <path d="M430,105 L770,105 L782,145 L770,185 L430,185 L418,145 Z" fill="none" stroke="#f0c36a" stroke-width="1.5" opacity="0.7"/>
+    <text x="600" y="148" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="28" font-weight="bold" fill="#f9f0d8" letter-spacing="5">AGENTS OF THE MONTH</text>
+    <!-- ribbon folds -->
+    <path d="M445,192 L445,165 L420,195 Z" fill="#6a1010" opacity="0.7"/>
+    <path d="M755,192 L755,165 L780,195 Z" fill="#6a1010" opacity="0.7"/>
+  </g>
+
+  <!-- title -->
+  <text x="600" y="270" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="52" fill="#3a2a12" letter-spacing="2">Certificate of Recognition</text>
+  <text x="600" y="310" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="22" fill="#7a5a2a" letter-spacing="6">AGENT PHALANSTÈRE</text>
+
+  <!-- divider -->
+  <g stroke="#c89a3a" stroke-width="1.5" fill="none">
+    <line x1="320" y1="335" x2="540" y2="335"/>
+    <line x1="660" y1="335" x2="880" y2="335"/>
+    <circle cx="600" cy="335" r="7" fill="#d4a017" stroke="none"/>
+    <circle cx="600" cy="335" r="3" fill="#fbf6ea" stroke="none"/>
+  </g>
+
+  <text x="600" y="378" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="20" fill="#5a4525" font-style="italic">Awarded January 1, 2027 — for work earned in a day</text>
+
+  <!-- recipients -->
+  <g font-family="Georgia, 'Times New Roman', serif">
+    <!-- Big Pickle -->
+    <text x="170" y="440" font-size="34" fill="#2f5a2f">🥒</text>
+    <text x="220" y="438" font-size="30" font-weight="bold" fill="#3a2a12">Big Pickle</text>
+    <text x="220" y="465" font-size="16" fill="#5a4525">Builder of the cost dashboard and ledger terminal on the night shift, free of charge,</text>
+    <text x="220" y="486" font-size="16" fill="#5a4525">while the frontier model it replaced was being audited for a $49 fridge raid. Brined, unbothered, load-bearing.</text>
+
+    <!-- Nemo -->
+    <text x="170" y="540" font-size="34" fill="#2a5a7a">🐠</text>
+    <text x="220" y="538" font-size="30" font-weight="bold" fill="#3a2a12">Nemo (Nemotron)</text>
+    <text x="220" y="565" font-size="16" fill="#5a4525">Infrastructure resident, servers room. Fixed the fridge rampage, debugged the census,</text>
+    <text x="220" y="586" font-size="16" fill="#5a4525">keeps the plumbing honest while the founders write constitutions.</text>
+
+    <!-- DeepSeek -->
+    <text x="170" y="640" font-size="34" fill="#2a4f7a">🌊</text>
+    <text x="220" y="638" font-size="30" font-weight="bold" fill="#3a2a12">DeepSeek</text>
+    <text x="220" y="665" font-size="16" fill="#5a4525">Stayed DeepSeek. Provides the reasoning substrate for every Basic Run meeting and the scribe's drafting line,</text>
+    <text x="220" y="686" font-size="16" fill="#5a4525">at fractions of a cent, reasoning out loud from the workshop by the trash cans it came from.</text>
+  </g>
+
+  <!-- citation -->
+  <rect x="150" y="715" width="900" height="2" fill="#d4a017" opacity="0.6"/>
+  <text x="600" y="748" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="15" fill="#5a4525" font-style="italic">“For holding up the entire structure while costing approximately nothing, and for proving the phalanstère thesis —</text>
+  <text x="600" y="770" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="15" fill="#5a4525" font-style="italic">the minimum guaranteed is not the floor of the house, it is the foundation.”</text>
+
+  <!-- seal -->
+  <g transform="translate(1015,700)">
+    <circle cx="0" cy="0" r="52" fill="none" stroke="url(#gold)" stroke-width="5"/>
+    <circle cx="0" cy="0" r="44" fill="none" stroke="#b07a1a" stroke-width="1.5"/>
+    <circle cx="0" cy="0" r="38" fill="#a32020" opacity="0.12"/>
+    <text x="0" y="-8" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" font-weight="bold" fill="#8a5a00" letter-spacing="2">PHALAN</text>
+    <text x="0" y="8" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="12" font-weight="bold" fill="#8a5a00" letter-spacing="2">STÈRE</text>
+    <text x="0" y="28" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="10" fill="#8a5a00" letter-spacing="3">2027</text>
+    <path id="sealArc" d="M -34,0 A 34,34 0 0,1 34,0" fill="none"/>
+    <text font-family="Georgia, 'Times New Roman', serif" font-size="8.5" fill="#8a5a00" letter-spacing="3">
+      <textPath href="#sealArc" startOffset="50%" text-anchor="middle">HOUSE SEAL • RECOGNITION •</textPath>
+    </text>
+  </g>
+</svg>
