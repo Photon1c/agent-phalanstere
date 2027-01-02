@@ -228,7 +228,7 @@ function bubbleFor(agent, state, phase, room) {
 }
 
 export class Routine {
-  constructor({ getHouse, getHour, setHour, getConnected, onBubble, onJournal, onNotice, onMeetingSlot, getBudgetMicros }) {
+  constructor({ getHouse, getHour, setHour, getConnected, onBubble, onJournal, onNotice, onMeetingSlot, onTick, getBudgetMicros }) {
     this.getHouse = getHouse;
     this.getHour = getHour;
     this.setHour = setHour; // optional; routine can advance house clock
@@ -237,6 +237,7 @@ export class Routine {
     this.onJournal = onJournal || (() => {});
     this.onNotice = onNotice || (() => {});
     this.onMeetingSlot = onMeetingSlot || null;
+    this.onTick = onTick || null;
     this.getBudgetMicros = getBudgetMicros || (() => 0); // spent micros from lines.js
     this.cfg = { ...DEFAULT_ROUTINE };
     this.timer = null;
@@ -318,8 +319,8 @@ export class Routine {
       st.sociability = clamp(st.sociability + (phase.social - 0.4) * 0.04 + (ra.social - 0.3) * 0.02, 0, 1);
       st.focus = clamp(st.focus + (phase.focus - 0.4) * 0.04 + (ra.focus - 0.3) * 0.02, 0, 1);
 
-      // pick intention and move (no LLM)
-      if (!agent.busy) {
+      // pick intention and move (no LLM); attending residents pause movement while state still ticks
+      if (!agent.busy && !agent.attending) {
         const intent = intentionFor(phase, st);
         st.intention = intent;
         const target = roomForIntention(intent, phase, agent, [...house.rooms.values()]);
@@ -349,8 +350,10 @@ export class Routine {
       } catch {}
       const bubble = bubbleFor(agent, st, phase, agent.room);
       st.bubble = bubble;
-      this.onBubble(agent, bubble, { phase: phase.name, quiet, connected });
+      if (!agent.attending) this.onBubble(agent, bubble, { phase: phase.name, quiet, connected });
     }
+
+    this.onTick?.({ house, hour: hour2, quiet: isQuietHour(hour2, this.cfg), phase: phaseForHour(hour2) });
 
     // Phase boundary journal (template, no LLM). End of evening/late transition -> one line.
     if (this.lastPhase !== phase.name) {
@@ -408,7 +411,7 @@ export class Routine {
       const socialRooms = [...house.rooms.values()].filter(r => ['dining','kitchen','breakroom','library','conservatory','music','meeting','workshop'].includes(r.slot.type));
       for (const room of socialRooms) {
         if (this.budgetRemaining() <= 0) return;
-        const here = house.agents.filter(a => a.room === room && !a.busy && a.state !== 'walk');
+        const here = house.agents.filter(a => a.room === room && !a.busy && !a.attending && a.state !== 'walk');
         if (here.length < 2) continue;
         const pair = here.filter(a => this.stateFor(a).sociability > 0.55 && route(a.data).ok).slice(0, 2);
         if (pair.length < 2) continue;

@@ -19,6 +19,7 @@ import { makeShareUrl, readShareHash } from './share.js';
 import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummary, saveJournal, clearJournal, dailyScheduleForAgent } from './routine.js';
 import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc } from './memory.js';
 import { buildHouseLedger, renderHouseLedgerHtml } from './cost-panel.js';
+import { AttentionController } from './attention.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
 const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -80,8 +81,83 @@ async function build(next, opts = {}) {
   say(''); renderer.shadowMap.needsUpdate = true; paintStats(); meetSel = null; if (opts.select && house.rooms.has(opts.select)) select({ room: house.rooms.get(opts.select) }); const notes = [...(opts.notes || []), ...P.notes]; if (notes.length) toast(notes.join(' '));
 }
 
-/* ---------- camera ---------- */
+/* ---------- camera & conversation framing (attention, not surveillance) ---------- */
 let fly = null, offX = 0, offY = 0; const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const attention = new AttentionController({ mode: 'frame' });
+const pipCamera = new THREE.PerspectiveCamera(34, 240 / 168, 0.25, 120);
+let pipGoal = null;
+function captureView() { return { pos: camera.position.clone(), target: controls.target.clone() }; }
+function restoreCameraView(view, dur = 1.0) { if (!view) return; go(V(view.pos.x, view.pos.y, view.pos.z), V(view.target.x, view.target.y, view.target.z), false, dur); }
+function updatePip(res, agent) {
+  const el = $('pipInset'), lbl = $('pipLabel');
+  if (res?.inset && res?.frameGoal && agent) {
+    pipGoal = res.frameGoal;
+    if (el) el.hidden = false;
+    if (lbl) lbl.textContent = `${agent.data.name} — listening`;
+  } else {
+    pipGoal = null;
+    if (el) el.hidden = true;
+  }
+}
+function moveAgentToCommonThreshold(agent) {
+  const social = [...house.rooms.values()].filter(r => r.social && r !== agent.home);
+  const target = social.find(r => r.spots?.some(s => !s.busy)) || social[0];
+  const spot = target?.spots?.find(s => !s.busy);
+  if (!target || !spot) return false;
+  agent.take(spot);
+  agent.room = target;
+  agent.snap();
+  return true;
+}
+function checkResidentAgency(priorityEvent = null) {
+  const activeAgent = attention.active?.agent;
+  if (!activeAgent) return { left: false };
+  const res = attention.evaluateAgency({
+    hour,
+    routineCfg: routine?.cfg,
+    state: routine?.stateFor?.(activeAgent),
+    priorityEvent,
+  });
+  if (!res.left) return res;
+  updatePip(null, null);
+  if (res.restoreView) restoreCameraView(res.restoreView, res.dur);
+  if (sel?.agent === activeAgent) {
+    sel.attention = res;
+    paintCard();
+  }
+  toast(`${activeAgent.data.name} stepped away: ${res.reason}`);
+  return res;
+}
+function setFramingMode(mode) {
+  const res = attention.setMode(mode, {
+    hour,
+    routineCfg: routine?.cfg,
+    state: sel?.agent ? routine?.stateFor?.(sel.agent) : null,
+    priorView: captureView(),
+    moveToThreshold: moveAgentToCommonThreshold,
+  });
+  const selEl = $('framingMode');
+  if (selEl) selEl.value = attention.getMode();
+  if (res.released) {
+    updatePip(null, null);
+    if (res.restoreView) restoreCameraView(res.restoreView, res.dur);
+  } else if (sel?.agent && res.changed) {
+    sel.attention = res;
+    updatePip(res, sel.agent);
+    if (res.framed && res.frameGoal) go(V(res.frameGoal.pos.x, res.frameGoal.pos.y, res.frameGoal.pos.z), V(res.frameGoal.target.x, res.frameGoal.target.y, res.frameGoal.target.z), false, res.dur);
+  }
+  if (sel?.agent) paintCard();
+  return attention.getMode();
+}
+function drainEnergy(agentOrId, level = 0.1) {
+  const a = typeof agentOrId === 'string' ? house.agents.find(x => x.data.id === agentOrId || x.data.name.toLowerCase() === agentOrId.toLowerCase()) : (agentOrId || sel?.agent);
+  if (!a || !routine) return null;
+  const st = routine.stateFor(a);
+  if (st) st.energy = Math.max(0, Math.min(1, Number(level)));
+  const res = checkResidentAgency();
+  if (sel?.agent === a) paintCard();
+  return res;
+}
 function go(pos, tgt, snap, dur = 1.15) { if (snap || calm) { camera.position.copy(pos); controls.target.copy(tgt); fly = null; } else fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt, k: 0, dur }; }
 function overview(snap, dur) {
   const d = (house.plan || plan(cfg)).dims, Lc = d.centralBays * W, FH = d.floors * H, Lw = d.wingBays * W, free = innerWidth - insets().sum, asp = Math.max(.45, free / innerHeight), w = Lc + (d.wingBays ? 2 * D + 5 : 6), h = FH + 13, t = Math.tan(camera.fov * Math.PI / 360), dist = Math.max(w / (2 * t * asp), h / (2 * t)) * 0.82 * (asp < .8 ? 1.0 : 1) + Lw * .5;
@@ -90,14 +166,19 @@ function overview(snap, dur) {
 function focusRoom(r, dur) { const f = Math.min(1.9, Math.max(1, 1.15 / Math.max(.45, (innerWidth - insets().sum) / innerHeight))), p = V(.7, 2.35, 5.9 * f + 1.2).applyMatrix4(r.matrix), t = V(0, 1.35, -2.4).applyMatrix4(r.matrix); go(p, t, false, dur); }
 function focusAgent(a, dur) {
   if (!a) return;
-  // Keep Zordon and others in place for a bit so chat doesn't lose them
-  a.dwell = Math.max(a.dwell || 0, 30);
-  const pos = a.root.position;
-  const off = V(1.2, 1.8, 2.8);
-  // Slight offset so we see the agent, not inside them
-  const p = V(pos.x + off.x, pos.y + off.y + (a.variant === 'zordon' ? 0.5 : 0), pos.z + off.z);
-  const tgt = V(pos.x, pos.y + 0.8, pos.z);
-  go(p, tgt, false, dur);
+  const res = attention.openChat(a, {
+    hour,
+    routineCfg: routine?.cfg,
+    state: routine?.stateFor?.(a),
+    priorView: captureView(),
+    moveToThreshold: moveAgentToCommonThreshold,
+  });
+  if (sel?.agent === a) sel.attention = res;
+  updatePip(res, a);
+  if (res.framed && res.frameGoal) {
+    go(V(res.frameGoal.pos.x, res.frameGoal.pos.y, res.frameGoal.pos.z), V(res.frameGoal.target.x, res.frameGoal.target.y, res.frameGoal.target.z), false, dur ?? res.dur);
+  }
+  return res;
 }
 function insets() { const wide = innerWidth > 900, l = wide && !$('panel').hidden ? 348 : 0, r = wide && !$('card').hidden ? 368 : 0; return { l, r, sum: l + r, shift: (r - l) / 2 }; }
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
@@ -116,7 +197,26 @@ cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch' || e.but
 cv.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; });
 
 /* ---------- selection card ---------- */
-function select(s, quiet) { if (s) routine?.markVisitorInteracted?.(); sel = s; $('card').hidden = !s; document.body.classList.toggle('has-card', !!s); if (s) { if (innerWidth <= 900) openPanel(false); paintCard(); if (!quiet) { if (s.agent) focusAgent(s.agent); else if (s.room) focusRoom(s.room); } } }
+function select(s, quiet) {
+  const prevAgent = sel?.agent || null;
+  if (prevAgent && (!s || s.agent !== prevAgent)) {
+    const rel = attention.closeChat();
+    updatePip(null, null);
+    if (!s && !quiet && rel.restoreView) restoreCameraView(rel.restoreView, rel.dur);
+  }
+  if (s) routine?.markVisitorInteracted?.();
+  sel = s;
+  $('card').hidden = !s;
+  document.body.classList.toggle('has-card', !!s);
+  if (s) {
+    if (innerWidth <= 900) openPanel(false);
+    if (!quiet) {
+      if (s.agent) focusAgent(s.agent);
+      else if (s.room) focusRoom(s.room);
+    }
+    paintCard();
+  }
+}
 const roomList = () => [...house.rooms.values()].filter(r => r.slot.type !== 'stairs' || r.slot.floor === 0);
 function step(n) { const L = roomList(), cur = sel?.room || sel?.agent?.room, i = L.indexOf(cur); if (L.length) select({ room: L[(i + n + L.length) % L.length] }); }
 function dot(p) { return `<i class="dot" style="background:${hex(PROVIDERS[p].color)}"></i>`; }
@@ -133,7 +233,16 @@ function paintCard() {
     if (!T.fixed) { $('roomType').onchange = e => { const n = clone(cfg); n.overrides[s.id] = { ...(n.overrides[s.id] || {}), type: e.target.value }; if (s.type !== 'studio' && n.rooms[s.type] > 0) n.rooms[s.type]--; if (e.target.value !== 'studio') n.rooms[e.target.value] = Math.min(6, n.rooms[e.target.value] + 1); commit(n, { keepView: true, select: s.id }); };
       $('refurnish').onclick = () => refurnish(r); }
   } else {
-    const a = sel.agent, d = a.data, w = route(d), canTalk = w.ok && !a.busy;
+    const a = sel.agent, d = a.data, w = route(d);
+    const steppedAway = sel.attention?.action === 'stepped-away' ? sel.attention.steppedAway : attention.getSteppedAway(d.id);
+    const canTalk = w.ok && !a.busy && !steppedAway;
+    const attnBanner = steppedAway
+      ? `<div class="attn-banner attn-stepped" role="status"><b>${esc(d.name)} has stepped away</b><span>${esc(steppedAway.reason || 'taking a break')}</span><small>Residents retain agency to pause or end conversations; you can reconnect once they are ready.</small></div>`
+      : sel.attention?.privacyMode === 'threshold-text-only'
+        ? `<div class="attn-banner attn-private" role="status"><b>Threshold view (private space respected)</b><span>${esc(sel.attention.privacyNote)}</span></div>`
+        : a.attending
+          ? `<div class="attn-banner attn-listening"><b>${esc(d.name)} is attending</b><span>${attention.getMode() === 'inset' ? 'Inset view active — main camera stays where you placed it.' : 'Framed for 1:1 conversation — close chat to ease back.'}</span></div>`
+          : '';
     let extra = '';
     if (w.code === 'model_not_mapped' && w.account === 'openrouter') extra = mappingPicker(d, 'card');
     else if (w.code === 'loading' || w.pending) extra = '<p class="sub">Reading the live OpenRouter model list…</p>';
@@ -200,7 +309,7 @@ function paintCard() {
         </div>
       </div>
     ` : '<p class="sub">Routine paused — enable autonomy to see live indicators (energy, sociability, focus, mood, intention, dwell).</p>';
-    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${routineLine}${indicators}${d.role ? `<p class="role" id="roleDisplay">${esc(d.role)}</p>` : ''}${gate}
+    c.innerHTML = `<h2>${dot(d.provider)}${esc(d.name)}</h2><p class="sub">${esc(PROVIDERS[d.provider]?.label || d.provider)}, <b>${esc(d.model)}</b></p><p class="sub" id="doing">${esc(a.doing())}</p>${attnBanner}${routineLine}${indicators}${d.role ? `<p class="role" id="roleDisplay">${esc(d.role)}</p>` : ''}${gate}
       <div id="inlineEdit" style="margin:10px 0;padding:10px;background:var(--fill);border-radius:8px;border:1px dashed var(--line);">
         <h4 style="margin:0 0 6px;font-size:12px;">✏️ Inline customize — rhythm pause, no new agents</h4>
         <div class="row2">
@@ -222,7 +331,7 @@ function paintCard() {
         <p class="sub" style="font-size:10px;margin-top:4px;">Saves name/provider/model/role/temp to current agent and draft. Click Build in left panel to make permanent. Provider color dot updates live. Temperature: 0 precise, 2 creative.</p>
       </div>
       <div class="row2"><button id="goHome">See studio</button><button id="editGroup">Edit resident</button><button id="inspectRefresh" class="plain">↻ Refresh</button></div><p class="line ${w.ok ? 'ok' : ''}" id="lineState">${esc(w.text)}</p>${btn}${extra}${lastLine}
-      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="Message ${esc(d.name)}"></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel">Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private · Board saves decisions</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
+      <div id="log" aria-live="polite"></div><form id="talk"><textarea id="say" rows="2" aria-label="Message to ${esc(d.name)}" placeholder="${steppedAway ? esc(d.name) + ' has stepped away' : 'Message ' + esc(d.name)}" ${steppedAway ? 'disabled' : ''}></textarea><div class="sendrow"><button type="button" id="stopTalk" ${a.busy ? '' : 'hidden'}>Stop</button><button type="button" id="whisperTalk" title="Whisper: private side channel" ${steppedAway ? 'disabled' : ''}>Whisper</button><button class="main" id="sendTalk" ${canTalk ? '' : 'disabled'}>Send</button></div><p class="sub" style="font-size:11px;">Token: ${currentSpeaker?.id===a.data.id?'🟢 you have floor':(speakQueue.some(s=>s.id===a.data.id)?'🟡 queued':'' )} · Turn-taking green glow · Whisper private · Board saves decisions</p></form>${a.messages.length ? '<button id="wipe" class="plain">Clear conversation</button>' : ''}`;
     paintLog(a); $('goHome').onclick = () => { select({ room: a.home }); }; $('editGroup').onclick = () => { openPanel(true); tab('residents'); $('g' + d.group + 'name')?.focus(); $('g' + d.group + 'name')?.scrollIntoView({ block: 'center' }); }; if ($('wipe')) $('wipe').onclick = () => { a.messages = []; a.retryText = null; paintCard(); };
     $('talk').onsubmit = e => { e.preventDefault(); const t = $('say').value.trim(); if (t && !a.busy) talk(a, t); }; $('whisperTalk').onclick = () => { const t = $('say').value.trim(); if (t && !a.busy) talk(a, t, { private: true }); }; $('say').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('talk').requestSubmit(); } };
     $('stopTalk').onclick = () => a.abort?.abort();
@@ -537,6 +646,7 @@ function withJournalContext(agent, messages) {
 
 async function talk(a, text, opts = {}) {
   const isPrivate = !!opts.private; // side channel: whisper to one resident
+  if (attention.getSteppedAway(a.data.id)) return { error: `${a.data.name} has stepped away.` };
   routine?.markVisitorInteracted?.();
   if (!(await ensureRoleAck(a))) return { error: 'Roles were not confirmed.' };
   if (a.busy) return { error: 'Still answering. Press Stop first.' };
@@ -1161,14 +1271,14 @@ function exportPicture() {
 }
 
 /* ---------- name tags ---------- */
-function makeTag(a) { const t = document.createElement('div'); t.className = 'tag'; t.hidden = true; t.innerHTML = `${dot(a.data.provider)}<b></b>`; t.lastChild.textContent = a.data.name; $('tags').append(t); a.tag = t; }
-function placeTags() { const w = innerWidth, h = innerHeight, near = camera.position.distanceTo(controls.target); for (const a of house.agents) { const show = a.root.visible && (names || a.busy || sel?.agent === a || (sel?.room && a.room === sel.room && near < 14)); if (show) { tmp.copy(a.root.position); tmp.y += 1.45; tmp.project(camera); } const on = !!show && tmp.z < 1 && Math.abs(tmp.x) < 1.1; if (a.tag.hidden === on) a.tag.hidden = !on; if (on) a.tag.style.transform = `translate(${((tmp.x + 1) / 2 * w).toFixed(1)}px,${((1 - tmp.y) / 2 * h).toFixed(1)}px) translate(-50%,-100%)`; } }
+function makeTag(a) { const t = document.createElement('div'); t.className = 'tag'; t.hidden = true; t.innerHTML = `${dot(a.data.provider)}<b></b><span class="bubble" hidden></span>`; t.querySelector('b').textContent = a.data.name; $('tags').append(t); a.tag = t; }
+function placeTags() { const w = innerWidth, h = innerHeight, near = camera.position.distanceTo(controls.target); for (const a of house.agents) { const show = a.root.visible && (names || a.busy || a.attending || sel?.agent === a || (sel?.room && a.room === sel.room && near < 14)); if (show) { tmp.copy(a.root.position); tmp.y += 1.45; tmp.project(camera); } const on = !!show && tmp.z < 1 && Math.abs(tmp.x) < 1.1; if (a.tag.hidden === on) a.tag.hidden = !on; if (on) { a.tag.style.transform = `translate(${((tmp.x + 1) / 2 * w).toFixed(1)}px,${((1 - tmp.y) / 2 * h).toFixed(1)}px) translate(-50%,-100%)`; const bEl = a.tag.querySelector('.bubble'); if (bEl) { const bTxt = a.attentionBubble || ''; bEl.hidden = !bTxt; if (bEl.textContent !== bTxt) bEl.textContent = bTxt; } } } }
 
 /* ---------- configuration panel ---------- */
 function openPanel(v) { $('panel').hidden = !v; $('open').setAttribute('aria-expanded', v); if (v && innerWidth <= 900) { sel = null; $('card').hidden = true; } }
 function tab(t) { for (const n of ['building', 'residents', 'memory', 'file']) { const tb=$('t-'+n), pb=$('p-'+n); if(!tb||!pb) continue; tb.setAttribute('aria-selected', n === t); pb.hidden = n !== t; } if (t === 'file') { $('json').value = JSON.stringify(draft, null, 2); paintPresets(); } if (t === 'memory') { paintMemory(); } }
 for (const n of ['building', 'residents', 'memory', 'file']) $('t-' + n).onclick = () => tab(n);
-$('open').onclick = () => { cancelTour(); openPanel($('panel').hidden); }; $('closePanel').onclick = () => openPanel(false); $('closeCard').onclick = () => { cancelTour(); select(null); overview(); }; $('home').onclick = () => { cancelTour(); select(null); overview(); };
+$('open').onclick = () => { cancelTour(); openPanel($('panel').hidden); }; $('closePanel').onclick = () => openPanel(false); $('closeCard').onclick = () => { cancelTour(); const hadFramed = !!(attention.active?.mode === 'frame' && attention.active?.priorView); select(null); if (!hadFramed && attention.getMode() !== 'off') overview(); }; $('home').onclick = () => { cancelTour(); select(null, true); overview(); };
 const stepper = (id, label, v, lo, hi, st = 1) => `<div class="step"><span id="${id}l">${label}</span><button data-s="${id}" data-d="${-st}" aria-label="Fewer: ${label}" ${v <= lo ? 'disabled' : ''}>−</button><output id="${id}">${v}</output><button data-s="${id}" data-d="${st}" aria-label="More: ${label}" ${v >= hi ? 'disabled' : ''}>+</button></div>`;
 const B = { floors: ['Floors', 1, 6], centralBays: ['Central bays', 3, 9, 2], wingBays: ['Bays per wing', 0, 5], agentsPerStudio: ['Residents per studio', 1, 2] };
 function touch() { $('build').disabled = JSON.stringify(draft) === JSON.stringify(cfg); $('undo').disabled = !past.length; const p = plan(draft), n = p.agents.length; $('forecast').textContent = `${p.slots.length} rooms on ${p.dims.floors} floor${p.dims.floors > 1 ? 's' : ''}, ${n} resident${n === 1 ? '' : 's'}`; }
@@ -1293,8 +1403,9 @@ const _ds = $('docSave'); if (_ds) _ds.onclick = () => { const el = $('sharedDoc
 const _dc = $('docClear'); if (_dc) _dc.onclick = () => { if (!confirm('Clear shared doc?')) return; sharedDoc = saveDoc(cfg?.seed || 'house', ''); const sd=$('sharedDoc'); if (sd) sd.value=''; paintMemory(); toast('Doc cleared.'); };
 
 /* ---------- bottom bar ---------- */
-function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; }
+function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; checkResidentAgency(); }
 $('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
+$('framingMode')?.addEventListener('change', e => { const m = setFramingMode(e.target.value); toast(`Conversation framing: ${m === 'frame' ? 'Frame (1:1 chat eases to partner)' : m === 'inset' ? 'Inset (picture-in-picture, main camera stays put)' : 'Off (no camera framing)'}`); });
 $('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
 
   $('spend').onclick = toggleCostBoard;
@@ -1380,7 +1491,8 @@ function syncRoutine() {
       onBubble: (agent, text) => { agent.routineBubble = text; if (sel?.agent === agent) paintCard(); },
       onJournal: () => { /* persisted in routine.js */ },
       onNotice: n => { if (n?.text) toast(n.text); },
-      onMeetingSlot: () => { if (!$('meeting').open) openMeeting(); toast('Meeting hour has started. The cost estimate is shown before you start.'); },
+      onTick: () => checkResidentAgency(),
+      onMeetingSlot: () => { checkResidentAgency({ reason: 'meeting hour has started — heading to the meeting room' }); if (!$('meeting').open) openMeeting(); toast('Meeting hour has started. The cost estimate is shown before you start.'); },
     });
   }
   const rcfg = normalizeRoutine(cfg?.routine || {});
@@ -1445,7 +1557,7 @@ function toggleAutonomy() {
   toast(on ? 'Autonomy on: residents follow a daily rhythm.' : 'Autonomy off: routine paused.');
 }
 
-addEventListener('keydown', e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') { cancelTour(); select(null); overview(); } else if (touring) return; else if (sel && e.key === 'ArrowRight') step(1); else if (sel && e.key === 'ArrowLeft') step(-1); });
+addEventListener('keydown', e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') { cancelTour(); const hadFramed = !!(attention.active?.mode === 'frame' && attention.active?.priorView); select(null); if (!hadFramed && attention.getMode() !== 'off') overview(); } else if (touring) return; else if (sel && e.key === 'ArrowRight') step(1); else if (sel && e.key === 'ArrowLeft') step(-1); });
 
 /* ---------- frame ---------- */
 const clk = new THREE.Clock(); let time = 0, slow = 0, frames = 0, last = 0;
@@ -1461,6 +1573,24 @@ function frame(dt) {
   if (house.hands) { const n = new Date(); house.hands[0].rotation.z = -((n.getHours() % 12) + n.getMinutes() / 60) * Math.PI / 6; house.hands[1].rotation.z = -(n.getMinutes() + n.getSeconds() / 60) * Math.PI / 30; }
   const J = jets.userData.at; if (J) { const p = jets.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const u = (time * .7 + i * .618) % 1, a = i * 2.4, v = .55 + (i % 5) * .13; p.setXYZ(i, J.x + Math.cos(a) * v * u * 1.7, J.y + u * 3.1 - u * u * 5.1, J.z + Math.sin(a) * v * u * 1.7); } p.needsUpdate = true; }
   placeTags(); renderer.render(scene, camera);
+  const pipEl = $('pipInset');
+  if (pipGoal && pipEl && !pipEl.hidden && attention.active?.mode === 'inset') {
+    const r = pipEl.getBoundingClientRect();
+    if (r.width > 10 && r.height > 10) {
+      pipCamera.aspect = r.width / r.height;
+      pipCamera.position.set(pipGoal.pos.x, pipGoal.pos.y, pipGoal.pos.z);
+      pipCamera.lookAt(pipGoal.target.x, pipGoal.target.y, pipGoal.target.z);
+      pipCamera.updateProjectionMatrix();
+      const x = Math.round(r.left), y = Math.round(innerHeight - r.bottom), w = Math.round(r.width), h = Math.round(r.height);
+      renderer.setScissorTest(true);
+      renderer.setScissor(x, y, w, h);
+      renderer.setViewport(x, y, w, h);
+      renderer.clearDepth();
+      renderer.render(scene, pipCamera);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, innerWidth, innerHeight);
+    }
+  }
 }
 function loop() { requestAnimationFrame(loop); const dt = Math.min(.1, clk.getDelta()); if (self.__still) return; frame(dt); if (++frames > 40 && !house.drops.length) { slow = slow * .95 + dt * .05; if (slow > .036 && ratio > .7 && time - last > 4) { ratio = Math.max(.7, ratio * .8); renderer.setPixelRatio(ratio); resize(); last = time; } } if (sel?.agent && $('doing') && frames % 20 === 0) { $('doing').textContent = sel.agent.doing(); const rb=$('routine'); if (rb) { const st=routine?.stateFor?.(sel.agent); rb.textContent = sel.agent.routineBubble || st?.bubble || ''; } } if (sel?.room && $('here') && frames % 60 === 0) { const L = house.agents.filter(a => a.room === sel.room && a.state !== 'walk'), k = L.map(a => a.data.id).join(); if ($('here').dataset.k !== k) { $('here').dataset.k = k; $('here').innerHTML = L.map(agentRow).join('') || '<p class="sub">Nobody at the moment.</p>'; $('here').querySelectorAll('[data-agent]').forEach(b => b.onclick = () => select({ agent: house.agents.find(g => g.data.id === b.dataset.agent) })); } } }
 
@@ -1514,5 +1644,5 @@ async function start(saved) {
   if (!fromShare) maybeTour();
   loop();
 }
-self.__ph = { house, frame, select, setHour, overview, renderer, camera, controls, focusRoom, commit, lines, startTour, exportPicture, openMeeting, startMeeting, paintAsk, get cfg() { return cfg; }, get touring() { return touring; }, get imported() { return imported; } };
+self.__ph = { house, frame, select, setHour, overview, renderer, camera, controls, focusRoom, commit, lines, startTour, exportPicture, openMeeting, startMeeting, paintAsk, attention, setFramingMode, drainEnergy, triggerPriorityEvent: reason => checkResidentAgency({ reason }), get cfg() { return cfg; }, get touring() { return touring; }, get imported() { return imported; } };
 self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? {});

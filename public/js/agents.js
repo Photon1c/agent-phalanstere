@@ -37,6 +37,7 @@ export class Agent {
     const sh = new THREE.Mesh(new THREE.PlaneGeometry(.8, .8).rotateX(-PI / 2), blobMat); sh.position.y = .02; sh.renderOrder = 2; this.root.add(sh); this.shadow = sh; this.root.add(this.body); this.root.scale.setScalar(1.12);
     if (this.variant === 'zordon') this.addZordonTube();
     this.path = []; this.room = home; this.state = 'idle'; this.dwell = this.rng.range(1, 14); this.phase = this.rng.range(0, 9); this.lane = this.rng.range(-.28, .28); this.speed = this.rng.range(1.25, 1.75); this.messages = []; this.busy = 0;
+    this.attending = false; this.attendYaw = null; this.attentionBubble = '';
     this.spot = null; const d = home.spots.find(s => s.kind === 'desk' && !s.busy) || home.spots.find(s => !s.busy); this.take(d); this.snap();
   }
   take(s) { if (this.spot) this.spot.busy = null; this.spot = s; if (s) s.busy = this; }
@@ -126,14 +127,46 @@ export class Agent {
   }
 
 
+  pauseForChat(lookAtPos, bubble = '— listening') {
+    // Stop routine movement at current position (no snap, no teleport) and orient toward visitor/camera.
+    this.path = [];
+    this.finish = null;
+    this.state = 'idle';
+    this.attending = true;
+    const pos = this.root.position;
+    if (lookAtPos) {
+      const dx = lookAtPos.x - pos.x, dz = lookAtPos.z - pos.z;
+      if (Math.hypot(dx, dz) > 1e-4) this.attendYaw = Math.atan2(dx, dz);
+    }
+    this.attentionBubble = bubble || '';
+  }
+  releaseFromChat(reasonBubble = '') {
+    this.attending = false;
+    this.attendYaw = null;
+    if (reasonBubble) {
+      this.attentionBubble = reasonBubble;
+      this.routineBubble = reasonBubble;
+    } else {
+      this.attentionBubble = '';
+    }
+    // Resume routine from current position without snapping or teleporting.
+    this.dwell = Math.min(this.dwell || 8, 6);
+  }
   next() {
+    if (this.attending) return;
     const r = this.rng, own = this.home.spots.filter(s => !s.busy), W_ = { desk: 6, bench: 2.2, shelf: 1.4, sofa: 1, bed: .5 };
     if (r.chance(.5) || !this.world.social.length) { const list = own.filter(s => s !== this.spot); if (!list.length) return; let t = r() * list.reduce((s, q) => s + (W_[q.kind] || .5), 0); for (const s of list) if ((t -= W_[s.kind] || .5) <= 0) { this.dwell = r.range(s.kind === 'desk' ? 22 : 9, s.kind === 'desk' ? 55 : 24); return this.goto(this.home, s); } }
     else { const L = this.world.social; let t = r() * L.reduce((s, q) => s + q.social, 0); for (const m of L) if ((t -= m.social) <= 0) { const f = m.spots.filter(s => !s.busy); if (f.length) { this.dwell = r.range(12, 34); this.goto(m, r.pick(f)); } return; } }
   }
   update(dt, t) {
     const pos = this.root.position, glide = this.variant === 'zordon'; let bob = 0, swing = 0, sit = 0, type = 0;
-    if (this.state === 'walk') {
+    if (this.attending) {
+      // Mutual attention: stay in place, face visitor/camera, idle animation only.
+      this.want = this.attendYaw != null ? this.attendYaw : (this.spot.face + this.room.ry);
+      sit = 0;
+      bob = glide ? .18 + Math.sin(t * 2.2 + this.phase) * .07 : Math.sin(t * 1.7 + this.phase) * .014;
+      type = 0;
+    } else if (this.state === 'walk') {
       let left = dt * this.speed * (glide ? 1.18 : 1) * (this.busy ? 1.9 : 1);
       while (left > 0 && this.path.length) { const q = this.path[0], dx = q.x - pos.x, dy = q.y - pos.y, dz = q.z - pos.z, L = Math.hypot(dx, dy, dz); if (Math.hypot(dx, dz) > .02) this.want = Math.atan2(dx, dz); if (L <= left) { pos.copy(q); this.path.shift(); left -= L; } else { pos.x += dx / L * left; pos.y += dy / L * left; pos.z += dz / L * left; left = 0; } }
       if (glide) bob = .18 + Math.sin(t * 2.2 + this.phase) * .07;
@@ -155,6 +188,7 @@ export class Agent {
     this.shadow.visible = this.sitY < .1; const bl = (t + this.phase) % 4.3; this.eyes.scale.y = bl < .12 ? .12 : 1; this.body.rotation.z = this.busy ? Math.sin(t * 4 + this.phase) * .03 : 0;
   }
   doing() {
+    if (this.attending) return this.busy ? 'Thinking about your message' : 'Listening to you';
     if (this.busy) return this.state === 'walk' ? 'Hurrying back to the desk' : 'Thinking about your message';
     const where = this.room === this.home ? 'the studio' : `the ${this.room.label.toLowerCase()}`; if (this.state === 'walk') return this.room === this.home ? 'Walking home' : `Walking to ${where}`;
     return { desk: 'Working at the desk', bench: 'Tinkering at the workbench', shelf: 'Browsing the bookshelf', sofa: 'Resting on the sofa', bed: 'Standing by the charging bed', cook: 'Cooking in the kitchen', coffee: 'Making coffee', sink: 'Washing up', fridge: 'Looking in the fridge', dine: 'At the dining table', serve: 'By the sideboard', vending: 'Choosing a snack', foosball: 'Playing table football', arcade: 'At the arcade cabinet', table: 'Having a coffee', read: 'Reading in the library', meeting: 'In a meeting', board: 'At the whiteboard', printer: 'Watching the 3D printer', assembly: 'Assembling a drone', drill: 'At the drill press', racks: 'Checking the racks', console: 'At the server console', piano: 'Playing the piano', drums: 'Playing the drums', stand: 'Rehearsing', water: 'Watering the planters', fountain: 'By the fountain', laundry: 'Doing laundry', stores: 'Fetching supplies', fix: 'Fixing something' }[this.spot.kind] || `In ${where}`;
