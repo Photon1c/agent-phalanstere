@@ -846,7 +846,7 @@ function paintCostBoard() {
     '--- residents (by model) ---',
     ...ledger.residents.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}`),
     '--- builder — fridge access monitored (by model, separate) ---',
-    ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}`),
+    ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}${b.grandfathered ? ' PRE-POLICY (grandfathered)' : ''}${b.approvedException ? ' APPROVED' : ''}`),
     `# ${ledger.subscriptionNote}`,
   ].join('\n'))}</pre></details>`;
   const curDetailDays = lines.builderDetail?.days ?? detailDaysForWindow(ledgerWindow);
@@ -972,7 +972,7 @@ function exportCostCsv() {
     rows.push(['resident', new Date(r.at).toISOString(), r.name||'', r.provider||'', r.model||'', r.account||'', r.via||'', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', '', '', '']);
   }
   for (const r of (lines.builderLog || [])) {
-    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.tier || builderModelTier(r.model, r.provider), (r.violations||[]).join('|'), r.note||'']);
+    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.tier || builderModelTier(r.model, r.provider), [(r.violations||[]).join('|'), r.grandfathered ? 'pre_policy' : ''].filter(Boolean).join('|'), r.note||'']);
   }
   const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')], {type:'text/csv'});
   const a = document.createElement('a');

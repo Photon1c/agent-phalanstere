@@ -97,31 +97,32 @@ test('builder model-tier policy blocks premier frontier models and over-ceiling 
   L.lines.builderLog = [];
   L.lines.costFlags = {};
   L.lines.builderPolicy = null;
+  const post = Date.parse('2027-01-02T12:00:00Z'); // post-policy: deterministic on any wall clock
   const caps = { builderDailyUsd: 2, builderMonthlyUsd: 10 };
   assert.equal(L.builderModelTier('muse-spark-1.1', 'meta'), 'premier');
   assert.equal(L.builderModelTier('big-pickle', 'opencode'), 'cheap');
   assert.equal(L.builderModelTier('deepseek-chat', 'deepseek'), 'cheap');
   const blocked = L.ingestBuilderUsagePayload({
-    caps, task: 'Premier build', model: 'muse-spark-1.1', provider: 'meta', micros: 1200, at: Date.now(),
+    caps, task: 'Premier build', model: 'muse-spark-1.1', provider: 'meta', micros: 1200, at: post,
   });
   assert.equal(blocked[0].ok, false);
   assert.equal(blocked[0].error, 'builder_model_tier_blocked');
   assert.ok(blocked[0].reasons.includes('premier_model'));
   assert.equal(L.costSummary([]).builder.calls, 0);
   const overCeiling = L.ingestBuilderUsagePayload({
-    caps, task: 'Expensive cheap model', model: 'deepseek-chat', micros: 90000, at: Date.now(),
+    caps, task: 'Expensive cheap model', model: 'deepseek-chat', micros: 90000, at: post,
   });
   assert.equal(overCeiling[0].ok, false);
   assert.ok(overCeiling[0].reasons.includes('over_cost_ceiling'));
   L.approveBuilderTier();
   const allowed = L.ingestBuilderUsagePayload({
-    caps, task: 'Exception build', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.now(),
+    caps, task: 'Exception build', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: post,
   });
   assert.equal(allowed[0].ok, true);
   assert.equal(allowed[0].rec.tier, 'premier');
   assert.ok(allowed[0].rec.violations.includes('premier_model'));
   L.clearBuilderTierApproval();
-  assert.equal(L.ingestBuilderUsagePayload({ caps, task: 'Blocked again', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.now() })[0].ok, false);
+  assert.equal(L.ingestBuilderUsagePayload({ caps, task: 'Blocked again', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: post })[0].ok, false);
   L.lines.builderPolicy = null;
 });
 
@@ -130,10 +131,11 @@ test('relay sync enforces builder model-tier and session ceilings without breaki
   L.lines.costFlags = {};
   L.lines.builderPolicy = null;
   L.lines.relay = { providers: {} };
+  const post = Date.parse('2027-01-02T12:00:00Z'); // post-policy: deterministic on any wall clock
   const payload = { available: true, entries: [
-    { id: 'ses_cheap', task: 'Local task', model: 'big-pickle', provider: 'opencode', costUsd: 0.002, at: Date.now() },
-    { id: 'ses_premier', task: 'Frontier build', model: 'muse-spark-1.1', provider: 'meta', costUsd: 49.12, at: Date.now() },
-    { id: 'ses_over', task: 'Session over ceiling', model: 'big-pickle', provider: 'opencode', costUsd: 4.50, at: Date.now() },
+    { id: 'ses_cheap', task: 'Local task', model: 'big-pickle', provider: 'opencode', costUsd: 0.002, at: post },
+    { id: 'ses_premier', task: 'Frontier build', model: 'muse-spark-1.1', provider: 'meta', costUsd: 49.12, at: post },
+    { id: 'ses_over', task: 'Session over ceiling', model: 'big-pickle', provider: 'opencode', costUsd: 4.50, at: post },
   ]};
   globalThis.fetch = async () => jsonResponse(payload);
   const r = await L.syncBuilderUsageFromRelay(60);
@@ -143,6 +145,22 @@ test('relay sync enforces builder model-tier and session ceilings without breaki
   assert.equal(L.costSummary([]).builder.micros, 2000);
   assert.equal((await L.syncBuilderUsageFromRelay(60)).blocked, 0);
   L.lines.relay = null;
+});
+
+test('pre-policy premier builder rows are grandfathered at ingestion, post-policy rows stay blocked', () => {
+  L.lines.builderLog = [];
+  L.lines.costFlags = {};
+  L.lines.builderPolicy = null;
+  const caps = { builderDailyUsd: 100, builderMonthlyUsd: 1000 };
+  const pre = L.ingestBuilderUsagePayload({ caps, task: 'Historic build', model: 'muse-spark-1.1', provider: 'meta', micros: 49205662, at: Date.parse('2026-12-31T12:00:00Z') });
+  assert.equal(pre[0].ok, true);
+  assert.equal(pre[0].rec.tier, 'premier');
+  assert.equal(pre[0].rec.grandfathered, true);
+  assert.deepEqual(pre[0].rec.violations, []);
+  const post = L.ingestBuilderUsagePayload({ caps, task: 'New build', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.parse('2027-01-02T12:00:00Z') });
+  assert.equal(post[0].ok, false);
+  assert.ok(post[0].reasons.includes('premier_model'));
+  L.lines.builderPolicy = null;
 });
 
 test('basic run forces every resident onto the cheap route with no frontier fallback', () => {

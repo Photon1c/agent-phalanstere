@@ -1,0 +1,205 @@
+# Corrective fix for docs/cost-panel-response.md — pre-policy grandfathering.
+# Apply from the agent-phalanstere repo root (one level above this docs/ folder).
+# Hunk headers omit line counts for readability: apply each file section by
+# matching its context lines (or add counts and use git apply). Then: npm test
+# Behavior: builder rows before policyEffectiveDate (2027-01-01) are grandfathered
+# (neutral Pre-policy badge + route attribution, never a violation, never blocked);
+# post-policy unapproved premier rows stay violations; approved ones show Approved.
+
+diff --git a/public/js/lines.js b/public/js/lines.js
+--- a/public/js/lines.js
++++ b/public/js/lines.js
+@@
+   maxCallUsd: 0.05,    // manual/imported single builder entry ceiling
+   maxSessionUsd: 2.00, // full OpenCode session ceiling from the relay
+   enforce: true,
++  // Builder rows timestamped before this date predate the policy:
++  // grandfathered (visible/audited, never a violation). docs/cost-panel-response.md
++  policyEffectiveDate: '2027-01-01',
+ };
+@@
+   const check = builderPolicyCheck(rec);
+   rec.tier = check.tier;
+   rec.violations = check.reasons;
++  rec.prePolicy = !!check.prePolicy;
++  rec.grandfathered = !!check.grandfathered;
+   rec.approved = entry.approved !== undefined ? !!entry.approved : (check.tier === 'premier' ? !!builderTierApprovalState().approved : false);
+@@
+ export function getBuilderPolicy() {
+   return { ...DEFAULT_BUILDER_POLICY, ...(lines.builderPolicy || {}),
++    policyEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(lines.builderPolicy?.policyEffectiveDate || '')) ? lines.builderPolicy.policyEffectiveDate : DEFAULT_BUILDER_POLICY.policyEffectiveDate,
+     allow: Array.isArray(lines.builderPolicy?.allow) ? lines.builderPolicy.allow : DEFAULT_BUILDER_POLICY.allow,
+     block: Array.isArray(lines.builderPolicy?.block) ? lines.builderPolicy.block : DEFAULT_BUILDER_POLICY.block };
+ }
+@@
+     maxCallUsd: Number.isFinite(+patch.maxCallUsd) ? Math.max(0, +patch.maxCallUsd) : cur.maxCallUsd,
+     maxSessionUsd: Number.isFinite(+patch.maxSessionUsd) ? Math.max(0, +patch.maxSessionUsd) : cur.maxSessionUsd,
+     enforce: patch.enforce === undefined ? cur.enforce : !!patch.enforce,
++    policyEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(patch.policyEffectiveDate || '')) ? patch.policyEffectiveDate : cur.policyEffectiveDate,
+   };
+@@
++export function builderPolicyEffectiveMs(policy = getBuilderPolicy()) {
++  const ms = Date.parse(`${String(policy?.policyEffectiveDate || DEFAULT_BUILDER_POLICY.policyEffectiveDate)}T00:00:00Z`);
++  return Number.isFinite(ms) ? ms : Date.parse(`${DEFAULT_BUILDER_POLICY.policyEffectiveDate}T00:00:00Z`);
++}
++export function isBuilderPrePolicy(entry = {}, policy = getBuilderPolicy()) {
++  const at = Number(entry?.at);
++  return Number.isFinite(at) && at < builderPolicyEffectiveMs(policy);
++}
+ export function builderPolicyCheck(entry = {}, policy = getBuilderPolicy()) {
+   const model = entry.model || '';
+   const provider = entry.provider || (String(entry.note || '').match(/opencode\/([a-z0-9_-]+)/i)?.[1] || '');
+   const tier = builderModelTier(model, provider, policy);
+   const usd = Math.max(0, (Number(entry.micros) || 0)) / 1e6;
+   const ceiling = entry.fromRelay ? policy.maxSessionUsd : policy.maxCallUsd;
+   const reasons = [];
+   if (tier === 'premier') reasons.push('premier_model');
+   if (tier === 'unlisted') reasons.push('unlisted_model');
+   if (ceiling > 0 && usd > ceiling) reasons.push('over_cost_ceiling');
+-  return { tier, usd, ceiling, reasons, violation: reasons.length > 0 };
++  const prePolicy = isBuilderPrePolicy(entry, policy);
++  if (prePolicy) reasons.length = 0; // grandfathered: audited/capitalized, never a violation or a block
++  return { tier, usd, ceiling, reasons, violation: reasons.length > 0, prePolicy, grandfathered: prePolicy };
+ }
+
+diff --git a/public/js/cost-panel.js b/public/js/cost-panel.js
+--- a/public/js/cost-panel.js
++++ b/public/js/cost-panel.js
+@@
+         tier: 'free',
+         violation: false,
+         approvedException: false,
++        grandfathered: false,
++        hasPostPolicyPremier: false,
++        routeLabel: '',
+         violationReasons: new Set(),
+@@
+     if (section === 'builder') {
+       const check = builderPolicyCheck({ ...r, model, provider, micros: rawMicros }, policy);
+       const entryTier = classifyModelTier(model, provider, rawMicros, known, policy);
+       if (entryTier === 'premier') {
+-        const isApproved = r.approved === true || (r.approved !== false && !!tierApproved);
+-        if (!isApproved) {
+-          bucket.violation = true;
+-          bucket.violationReasons.add('unapproved_premier');
+-          for (const reason of (r.violations || check.reasons || [])) bucket.violationReasons.add(reason);
++        if (check.prePolicy) {
++          bucket.grandfathered = true;
+         } else {
+-          bucket.approvedException = true;
++          bucket.hasPostPolicyPremier = true;
++          const isApproved = r.approved === true || (r.approved !== false && !!tierApproved);
++          if (!isApproved) {
++            bucket.violation = true;
++            bucket.violationReasons.add('unapproved_premier');
++            for (const reason of (r.violations || check.reasons || [])) bucket.violationReasons.add(reason);
++          } else {
++            bucket.approvedException = true;
++          }
+         }
+       }
+     }
+@@
+       violation: section === 'builder' && tier === 'premier' && b.violation,
+       approvedException: section === 'builder' && tier === 'premier' && !b.violation && b.approvedException,
++      grandfathered: section === 'builder' && tier === 'premier' && b.grandfathered && !b.hasPostPolicyPremier && !b.violation,
++      routeLabel: (section === 'builder' && tier === 'premier' && b.grandfathered && !b.hasPostPolicyPremier) ? 'OpenCode builder via operator API key — pre-policy' : '',
+       violationReasons: Array.from(b.violationReasons),
+       costLabel,
+     };
+@@
+   if (bar.approvedException) {
+     return `${badge}<span class="hl-badge hl-approved" title="Premier tier exception approved by visitor">Approved</span>`;
+   }
++  if (bar.grandfathered) {
++    return `${badge}<span class="hl-badge hl-prepolicy" title="Grandfathered: spend predates the builder-model policy; not a violation">Pre-policy</span>`;
++  }
+   return badge;
+ }
+@@
+-  const tooltip = `${bar.provider}/${bar.model} (${bar.tier})\n${callText} · ${bar.costLabel}\n${tokLine}${bar.reasoningTokens ? ` (out ${fmtInt(bar.outputTokens)} + rsn ${fmtInt(bar.reasoningTokens)})` : ''}${bar.violation ? '\nVIOLATION: unapproved premier builder model' : ''}`;
++  const tooltip = `${bar.provider}/${bar.model} (${bar.tier})\n${callText} · ${bar.costLabel}\n${tokLine}${bar.reasoningTokens ? ` (out ${fmtInt(bar.outputTokens)} + rsn ${fmtInt(bar.reasoningTokens)})` : ''}${bar.violation ? '\nVIOLATION: unapproved premier builder model' : ''}${bar.grandfathered ? '\nPre-policy (grandfathered): ' + bar.routeLabel : ''}`;
+@@
+-  return `<div class="hl-bar-row${bar.violation ? ' hl-row-violation' : ''}${bar.isFree ? ' hl-row-free' : ''}" data-section="${esc(bar.section)}" data-model="${esc(bar.key)}" data-tier="${esc(bar.tier)}" data-micros="${bar.micros}" data-width-pct="${bar.widthPct.toFixed(2)}" title="${esc(tooltip)}">
++  return `<div class="hl-bar-row${bar.violation ? ' hl-row-violation' : ''}${bar.grandfathered ? ' hl-row-prepolicy' : ''}${bar.isFree ? ' hl-row-free' : ''}" data-section="${esc(bar.section)}" data-model="${esc(bar.key)}" data-tier="${esc(bar.tier)}" data-micros="${bar.micros}" data-width-pct="${bar.widthPct.toFixed(2)}" title="${esc(tooltip)}">
+     <div class="hl-bar-meta">
+-      <span class="hl-bar-name"><span class="dot" style="background:${dotColor}"></span><b>${esc(bar.model)}</b> <small class="hl-prov">${esc(bar.provider)}</small> ${tierBadgeHtml(bar)}</span>
++      <span class="hl-bar-name"><span class="dot" style="background:${dotColor}"></span><b>${esc(bar.model)}</b> <small class="hl-prov">${esc(bar.provider)}</small> ${tierBadgeHtml(bar)}${bar.routeLabel ? `<small class="hl-route-label">${esc(bar.routeLabel)}</small>` : ''}</span>
+
+diff --git a/public/index.html b/public/index.html
+--- a/public/index.html
++++ b/public/index.html
+@@
+ .hl-approved{background:light-dark(#fef3c7,#713f12);color:light-dark(#a16207,#fde047)}
++.hl-prepolicy{background:light-dark(#e2e8f0,#334155);color:light-dark(#475569,#cbd5e1)}
++.hl-row-prepolicy{border-color:light-dark(#cbd5e1,#475569)}
++.hl-route-label{font-size:11px;color:var(--soft);font-weight:600}
+
+diff --git a/public/js/main.js b/public/js/main.js
+--- a/public/js/main.js
++++ b/public/js/main.js
+@@
+-    ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}`),
++    ...ledger.builder.bars.map(b => `${b.key.padEnd(30)} tier=${b.tier.padEnd(8)} calls=${String(b.calls).padEnd(4)} in=${b.inputTokens} cached=${b.cachedInputTokens} out+rsn=${b.outputPlusReasoningTokens} cost=${b.costLabel}${b.violation ? ' VIOLATION' : ''}${b.grandfathered ? ' PRE-POLICY (grandfathered)' : ''}${b.approvedException ? ' APPROVED' : ''}`),
+@@
+-    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.tier || builderModelTier(r.model, r.provider), (r.violations||[]).join('|'), r.note||'']);
++    rows.push(['builder_opencode', new Date(r.at).toISOString(), r.task||'', r.source||'opencode', r.model||'', '', '', r.known?'1':'0', r.estimated?'1':'0', String(r.micros||0), ((r.micros||0)/1e6).toFixed(6), r.inputTokens ?? '', r.cachedInputTokens ?? '', r.outputTokens ?? '', r.tier || builderModelTier(r.model, r.provider), [(r.violations||[]).join('|'), r.grandfathered ? 'pre_policy' : ''].filter(Boolean).join('|'), r.note||'']);
++
+diff --git a/tests/cost-panel.test.js b/tests/cost-panel.test.js
+--- a/tests/cost-panel.test.js
++++ b/tests/cost-panel.test.js
+@@
+ test('premier builder bar without approval shows violation flag; approved exception clears violation', () => {
+-  const now = Date.now();
++  const now = Date.parse('2027-01-02T12:00:00Z'); // post-policy: deterministic regardless of wall clock
+@@
++test('pre-policy Spark row is grandfathered, post-policy unapproved violates, approved shows Approved', () => {
++  const pre = Date.parse('2026-12-31T12:00:00Z');
++  const post = Date.parse('2027-01-02T12:00:00Z');
++  const spark = (id, at, approved) => ({ id, at, provider: 'meta', model: 'muse-spark-1.1', micros: 49205662, known: true, estimated: false, approved });
++
++  const grandfathered = P.buildHouseLedger({ builderLog: [spark('ses_pre', pre, false)], tierApproved: false, now: post });
++  assert.equal(grandfathered.builder.bars[0].tier, 'premier');
++  assert.equal(grandfathered.builder.bars[0].violation, false);
++  assert.equal(grandfathered.builder.bars[0].grandfathered, true);
++  assert.equal(grandfathered.builder.violations, 0);
++  assert.equal(grandfathered.builder.bars[0].routeLabel, 'OpenCode builder via operator API key — pre-policy');
++  const htmlPre = P.renderHouseLedgerHtml(grandfathered);
++  assert.ok(htmlPre.includes('Pre-policy'));
++  assert.ok(htmlPre.includes('OpenCode builder via operator API key — pre-policy'));
++  assert.equal(htmlPre.includes('VIOLATION'), false);
++  assert.equal(htmlPre.includes('hl-row-violation'), false);
++
++  const unapproved = P.buildHouseLedger({ builderLog: [spark('ses_post', post, false)], tierApproved: false, now: post });
++  assert.equal(unapproved.builder.bars[0].violation, true);
++  assert.equal(unapproved.builder.bars[0].grandfathered, false);
++  assert.ok(P.renderHouseLedgerHtml(unapproved).includes('VIOLATION'));
++
++  const approved = P.buildHouseLedger({ builderLog: [spark('ses_ok', post, true)], tierApproved: true, now: post });
++  assert.equal(approved.builder.bars[0].violation, false);
++  assert.equal(approved.builder.bars[0].approvedException, true);
++  assert.ok(P.renderHouseLedgerHtml(approved).includes('Approved'));
++});
++
+diff --git a/tests/cost-ledger.test.js b/tests/cost-ledger.test.js
+--- a/tests/cost-ledger.test.js
++++ b/tests/cost-ledger.test.js
+@@
++test('pre-policy premier builder rows are grandfathered at ingestion, post-policy rows stay blocked', () => {
++  L.lines.builderLog = [];
++  L.lines.costFlags = {};
++  L.lines.builderPolicy = null;
++  const caps = { builderDailyUsd: 100, builderMonthlyUsd: 1000 };
++  const pre = L.ingestBuilderUsagePayload({ caps, task: 'Historic build', model: 'muse-spark-1.1', provider: 'meta', micros: 49205662, at: Date.parse('2026-12-31T12:00:00Z') });
++  assert.equal(pre[0].ok, true);
++  assert.equal(pre[0].rec.tier, 'premier');
++  assert.equal(pre[0].rec.grandfathered, true);
++  assert.deepEqual(pre[0].rec.violations, []);
++  const post = L.ingestBuilderUsagePayload({ caps, task: 'New build', model: 'muse-spark-1.1', provider: 'meta', micros: 12000, at: Date.parse('2027-01-02T12:00:00Z') });
++  assert.equal(post[0].ok, false);
++  assert.ok(post[0].reasons.includes('premier_model'));
++  L.lines.builderPolicy = null;
++});
++// NOTE for existing cases in this file: premier/ceiling entries that must stay
++// blocked should pin `at` to a post-policy instant (e.g. 2027-01-02) instead of
++// Date.now(), so the suite is deterministic on any wall clock.

@@ -194,6 +194,9 @@ function aggregateSection(entries, { section, policy, tierApproved, basicRun }) 
         tier: 'free',
         violation: false,
         approvedException: false,
+        grandfathered: false,
+        hasPostPolicyPremier: false,
+        routeLabel: '',
         violationReasons: new Set(),
         inputTokens: 0,
         cachedInputTokens: 0,
@@ -222,13 +225,18 @@ function aggregateSection(entries, { section, policy, tierApproved, basicRun }) 
       const check = builderPolicyCheck({ ...r, model, provider, micros: rawMicros }, policy);
       const entryTier = classifyModelTier(model, provider, rawMicros, known, policy);
       if (entryTier === 'premier') {
-        const isApproved = r.approved === true || (r.approved !== false && !!tierApproved);
-        if (!isApproved) {
-          bucket.violation = true;
-          bucket.violationReasons.add('unapproved_premier');
-          for (const reason of (r.violations || check.reasons || [])) bucket.violationReasons.add(reason);
+        if (check.prePolicy) {
+          bucket.grandfathered = true;
         } else {
-          bucket.approvedException = true;
+          bucket.hasPostPolicyPremier = true;
+          const isApproved = r.approved === true || (r.approved !== false && !!tierApproved);
+          if (!isApproved) {
+            bucket.violation = true;
+            bucket.violationReasons.add('unapproved_premier');
+            for (const reason of (r.violations || check.reasons || [])) bucket.violationReasons.add(reason);
+          } else {
+            bucket.approvedException = true;
+          }
         }
       }
     }
@@ -257,6 +265,8 @@ function aggregateSection(entries, { section, policy, tierApproved, basicRun }) 
       tier,
       violation: section === 'builder' && tier === 'premier' && b.violation,
       approvedException: section === 'builder' && tier === 'premier' && !b.violation && b.approvedException,
+      grandfathered: section === 'builder' && tier === 'premier' && b.grandfathered && !b.hasPostPolicyPremier && !b.violation,
+      routeLabel: (section === 'builder' && tier === 'premier' && b.grandfathered && !b.hasPostPolicyPremier) ? 'OpenCode builder via operator API key — pre-policy' : '',
       violationReasons: Array.from(b.violationReasons),
       costLabel,
     };
@@ -430,6 +440,9 @@ function tierBadgeHtml(bar) {
   if (bar.approvedException) {
     return `${badge}<span class="hl-badge hl-approved" title="Premier tier exception approved by visitor">Approved</span>`;
   }
+  if (bar.grandfathered) {
+    return `${badge}<span class="hl-badge hl-prepolicy" title="Grandfathered: spend predates the builder-model policy; not a violation">Pre-policy</span>`;
+  }
   return badge;
 }
 
@@ -450,7 +463,7 @@ function renderModelBar(bar) {
   const dotColor = providerColorHex(bar.provider);
   const callText = `${bar.calls} call${bar.calls === 1 ? '' : 's'}`;
   const tokLine = `In: ${fmtInt(bar.inputTokens)} · Cached: ${fmtInt(bar.cachedInputTokens)} · Out+Rsn: ${fmtInt(bar.outputPlusReasoningTokens)}`;
-  const tooltip = `${bar.provider}/${bar.model} (${bar.tier})\n${callText} · ${bar.costLabel}\n${tokLine}${bar.reasoningTokens ? ` (out ${fmtInt(bar.outputTokens)} + rsn ${fmtInt(bar.reasoningTokens)})` : ''}${bar.violation ? '\nVIOLATION: unapproved premier builder model' : ''}`;
+  const tooltip = `${bar.provider}/${bar.model} (${bar.tier})\n${callText} · ${bar.costLabel}\n${tokLine}${bar.reasoningTokens ? ` (out ${fmtInt(bar.outputTokens)} + rsn ${fmtInt(bar.reasoningTokens)})` : ''}${bar.violation ? '\nVIOLATION: unapproved premier builder model' : ''}${bar.grandfathered ? '\nPre-policy (grandfathered): ' + bar.routeLabel : ''}`;
   const barClass = bar.isFree
     ? 'hl-fill-free'
     : bar.violation
@@ -461,9 +474,9 @@ function renderModelBar(bar) {
   const trackClass = bar.isFree ? 'hl-track hl-track-free' : 'hl-track';
   const widthStyle = bar.isFree ? '0%' : `${bar.widthPct.toFixed(2)}%`;
 
-  return `<div class="hl-bar-row${bar.violation ? ' hl-row-violation' : ''}${bar.isFree ? ' hl-row-free' : ''}" data-section="${esc(bar.section)}" data-model="${esc(bar.key)}" data-tier="${esc(bar.tier)}" data-micros="${bar.micros}" data-width-pct="${bar.widthPct.toFixed(2)}" title="${esc(tooltip)}">
+  return `<div class="hl-bar-row${bar.violation ? ' hl-row-violation' : ''}${bar.grandfathered ? ' hl-row-prepolicy' : ''}${bar.isFree ? ' hl-row-free' : ''}" data-section="${esc(bar.section)}" data-model="${esc(bar.key)}" data-tier="${esc(bar.tier)}" data-micros="${bar.micros}" data-width-pct="${bar.widthPct.toFixed(2)}" title="${esc(tooltip)}">
     <div class="hl-bar-meta">
-      <span class="hl-bar-name"><span class="dot" style="background:${dotColor}"></span><b>${esc(bar.model)}</b> <small class="hl-prov">${esc(bar.provider)}</small> ${tierBadgeHtml(bar)}</span>
+      <span class="hl-bar-name"><span class="dot" style="background:${dotColor}"></span><b>${esc(bar.model)}</b> <small class="hl-prov">${esc(bar.provider)}</small> ${tierBadgeHtml(bar)}${bar.routeLabel ? `<small class="hl-route-label">${esc(bar.routeLabel)}</small>` : ''}</span>
       <span class="hl-bar-stats"><span class="hl-calls">${esc(callText)}</span> <b class="hl-cost${bar.isFree ? ' hl-cost-free' : ''}">${esc(bar.costLabel)}</b></span>
     </div>
     <div class="${trackClass}">

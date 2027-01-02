@@ -134,7 +134,7 @@ test('Basic Run meeting calls aggregate under deepseek-flash, not canonical resi
 });
 
 test('premier builder bar without approval shows violation flag; approved exception clears violation', () => {
-  const now = Date.now();
+  const now = Date.parse('2027-01-02T12:00:00Z'); // post-policy: deterministic regardless of wall clock
   const builderLog = [
     { id: 'ses_unapproved', at: now, provider: 'meta', model: 'muse-spark-1.1', micros: 5000000, known: true, estimated: false, approved: false },
   ];
@@ -237,4 +237,37 @@ test('OpenCode drill-down byModel populates Builder bars and byDay updates rolli
   assert.equal(ledger.builder.bars[2].costLabel, '$0.00 — free');
   assert.equal(ledger.caps.builderDaily.warn, 'over');
   assert.equal(ledger.caps.builderMonthly.warn, 'over');
+});
+
+test('pre-policy Spark row is grandfathered, post-policy unapproved violates, approved shows Approved, mixed bucket violates', () => {
+  const pre = Date.parse('2026-12-31T12:00:00Z');
+  const post = Date.parse('2027-01-02T12:00:00Z');
+  const spark = (id, at, approved) => ({ id, at, provider: 'meta', model: 'muse-spark-1.1', micros: 49205662, known: true, estimated: false, approved });
+
+  const grandfathered = P.buildHouseLedger({ builderLog: [spark('ses_pre', pre, false)], tierApproved: false, now: post });
+  assert.equal(grandfathered.builder.bars[0].tier, 'premier');
+  assert.equal(grandfathered.builder.bars[0].violation, false);
+  assert.equal(grandfathered.builder.bars[0].grandfathered, true);
+  assert.equal(grandfathered.builder.violations, 0);
+  assert.equal(grandfathered.builder.bars[0].routeLabel, 'OpenCode builder via operator API key — pre-policy');
+  const htmlPre = P.renderHouseLedgerHtml(grandfathered);
+  assert.ok(htmlPre.includes('Pre-policy'));
+  assert.ok(htmlPre.includes('OpenCode builder via operator API key — pre-policy'));
+  assert.equal(htmlPre.includes('VIOLATION'), false);
+  assert.equal(htmlPre.includes('hl-row-violation'), false);
+
+  const unapproved = P.buildHouseLedger({ builderLog: [spark('ses_post', post, false)], tierApproved: false, now: post });
+  assert.equal(unapproved.builder.bars[0].violation, true);
+  assert.equal(unapproved.builder.bars[0].grandfathered, false);
+  assert.ok(P.renderHouseLedgerHtml(unapproved).includes('VIOLATION'));
+
+  const approved = P.buildHouseLedger({ builderLog: [spark('ses_ok', post, true)], tierApproved: true, now: post });
+  assert.equal(approved.builder.bars[0].violation, false);
+  assert.equal(approved.builder.bars[0].approvedException, true);
+  assert.ok(P.renderHouseLedgerHtml(approved).includes('Approved'));
+
+  const mixed = P.buildHouseLedger({ builderLog: [spark('ses_pre', pre, false), spark('ses_post', post, false)], tierApproved: false, now: post });
+  assert.equal(mixed.builder.bars[0].violation, true);
+  assert.equal(mixed.builder.bars[0].grandfathered, false);
+  assert.equal(mixed.builder.violations, 1);
 });

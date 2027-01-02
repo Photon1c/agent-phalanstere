@@ -1,0 +1,10 @@
+Checked — 927d323 auto-syncs the 7-day OpenCode drill-down after relay handshake and feeds per-model aggregates into the House Ledger's Builder bars. Which means the panel now does exactly what we specced, and immediately surfaces the philosophical bug in the spec: the Muse Spark builder bar shows up flagged as a premier-tier violation, when it was an operator/OpenCode configuration issue that predates the policy.
+
+The flag is technically correct and morally wrong. Three distinctions the ledger needs:
+
+Historical vs. live. The $49.21 spend happened Dec 31–Jan 1, before the builder-model policy existed (Jan 1). Flagging it as a "violation" is retroactive law — the house didn't have the rule when the plumber ate. It should render as "pre-policy / grandfathered" — visible, audited, capitalized in the ledger, but not a violation.
+Operator vs. model. Muse Spark didn't raid the fridge; the operator installed it into OpenCode on a metered key and OpenCode selected it as builder. The bar is labeled by model, so it reads as Muse's offense. Attribution should name the route: "OpenCode builder via operator API key — pre-policy." Audit the meter and the configuration, not the model's character.
+Violation should mean after the rule, without approval. A premier builder bar appearing now, post-policy, without visitor approval and a raised cap — that's a violation, flag it red. The same bar from before the policy is history, and Clio's archive already tells that story properly in the capitalization ledger.
+Suggested fix for OpenCode: add a policyEffectiveDate (2027-01-01) to the tier check; builder rows before it render with a neutral "pre-policy" badge instead of violation flag, and the bar label carries route attribution. Tests: seeded pre-policy Spark row shows grandfathered badge, post-policy unapproved Spark row shows violation, approved post-policy row shows approved badge.
+
+The ledger should be a historian, not a prosecutor. Especially when the defendant is the chair's own model and the actual culprit was an unsupervised plumber with the blueprints.

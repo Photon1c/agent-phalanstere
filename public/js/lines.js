@@ -562,6 +562,9 @@ export const DEFAULT_BUILDER_POLICY = {
   maxCallUsd: 0.05,    // manual/imported single builder entry ceiling
   maxSessionUsd: 2.00, // full OpenCode session ceiling from the relay
   enforce: true,
+  // Builder rows timestamped before this date predate the policy:
+  // grandfathered (visible/audited, never a violation). docs/cost-panel-response.md
+  policyEffectiveDate: '2027-01-01',
 };
 const COST_STORE = 'phalanstere.costLedger.v1';
 function hasLocalStorage() { try { return typeof localStorage !== 'undefined' && !!localStorage; } catch { return false; } }
@@ -696,6 +699,8 @@ export function recordBuilderUsage(entry = {}) {
   const check = builderPolicyCheck(rec);
   rec.tier = check.tier;
   rec.violations = check.reasons;
+  rec.prePolicy = !!check.prePolicy;
+  rec.grandfathered = !!check.grandfathered;
   rec.approved = entry.approved !== undefined ? !!entry.approved : (check.tier === 'premier' ? !!builderTierApprovalState().approved : false);
   lines.builderLog = (lines.builderLog || []).concat([rec]).slice(-200);
   saveCostState();
@@ -732,6 +737,7 @@ export function ingestBuilderUsagePayload(payload = {}) {
 
 export function getBuilderPolicy() {
   return { ...DEFAULT_BUILDER_POLICY, ...(lines.builderPolicy || {}),
+    policyEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(lines.builderPolicy?.policyEffectiveDate || '')) ? lines.builderPolicy.policyEffectiveDate : DEFAULT_BUILDER_POLICY.policyEffectiveDate,
     allow: Array.isArray(lines.builderPolicy?.allow) ? lines.builderPolicy.allow : DEFAULT_BUILDER_POLICY.allow,
     block: Array.isArray(lines.builderPolicy?.block) ? lines.builderPolicy.block : DEFAULT_BUILDER_POLICY.block };
 }
@@ -743,6 +749,7 @@ export function setBuilderPolicy(patch = {}) {
     maxCallUsd: Number.isFinite(+patch.maxCallUsd) ? Math.max(0, +patch.maxCallUsd) : cur.maxCallUsd,
     maxSessionUsd: Number.isFinite(+patch.maxSessionUsd) ? Math.max(0, +patch.maxSessionUsd) : cur.maxSessionUsd,
     enforce: patch.enforce === undefined ? cur.enforce : !!patch.enforce,
+    policyEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(patch.policyEffectiveDate || '')) ? patch.policyEffectiveDate : cur.policyEffectiveDate,
   };
   lines.builderPolicy = next;
   saveCostState();
@@ -759,6 +766,14 @@ export function builderModelTier(model, provider = '', policy = getBuilderPolicy
   if (match(policy.allow)) return 'cheap';
   return 'unlisted';
 }
+export function builderPolicyEffectiveMs(policy = getBuilderPolicy()) {
+  const ms = Date.parse(`${String(policy?.policyEffectiveDate || DEFAULT_BUILDER_POLICY.policyEffectiveDate)}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : Date.parse(`${DEFAULT_BUILDER_POLICY.policyEffectiveDate}T00:00:00Z`);
+}
+export function isBuilderPrePolicy(entry = {}, policy = getBuilderPolicy()) {
+  const at = Number(entry?.at);
+  return Number.isFinite(at) && at < builderPolicyEffectiveMs(policy);
+}
 export function builderPolicyCheck(entry = {}, policy = getBuilderPolicy()) {
   const model = entry.model || '';
   const provider = entry.provider || (String(entry.note || '').match(/opencode\/([a-z0-9_-]+)/i)?.[1] || '');
@@ -769,7 +784,9 @@ export function builderPolicyCheck(entry = {}, policy = getBuilderPolicy()) {
   if (tier === 'premier') reasons.push('premier_model');
   if (tier === 'unlisted') reasons.push('unlisted_model');
   if (ceiling > 0 && usd > ceiling) reasons.push('over_cost_ceiling');
-  return { tier, usd, ceiling, reasons, violation: reasons.length > 0 };
+  const prePolicy = isBuilderPrePolicy(entry, policy);
+  if (prePolicy) reasons.length = 0; // grandfathered: audited/capitalized, never a violation or a block
+  return { tier, usd, ceiling, reasons, violation: reasons.length > 0, prePolicy, grandfathered: prePolicy };
 }
 export function builderTierApprovalState() {
   return { approved: !!lines.costFlags?.builderTierApprovedAt };
