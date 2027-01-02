@@ -20,6 +20,7 @@ import { Routine, DEFAULT_ROUTINE, normalizeRoutine, phaseForHour, journalSummar
 import { loadMemory, addMemory, clearMemory, memorySummary, loadDoc, saveDoc, loadInbox, addInboxEntry, updateInboxEntry, removeInboxEntry, expireInboxEntries, parseFileToClioMarker, stripFileToClioMarker, isWhisperContext, FILE_CAP_PER_DAY, FILE_INBOX_EXPIRE_DAYS } from './memory.js';
 import { buildHouseLedger, renderHouseLedgerHtml } from './cost-panel.js';
 import { AttentionController } from './attention.js';
+import { DEFAULT_CELEBRATION, OCCASIONS, freeCelebrationPlan, estimateCelebration, celebrationRoom, runCelebration } from './celebration.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), hex = c => '#' + c.toString(16).padStart(6, '0');
 const clone = o => JSON.parse(JSON.stringify(o)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -37,6 +38,7 @@ let cfg = null, draft = null, token = 0, sel = null, hover = null, names = false
 let imported = false, roleAck = new Set(), editingMap = new Set();
 let touring = false, tourTimers = [], tourToken = 0;
 const meeting = { running: false, abort: null, participants: [], chairId: null };
+const celebration = { running: false, last: null };
 let meetSel = null;
 let routine = null;
 let houseMemory = [];
@@ -1426,7 +1428,17 @@ const _ds = $('docSave'); if (_ds) _ds.onclick = () => { const el = $('sharedDoc
 const _dc = $('docClear'); if (_dc) _dc.onclick = () => { if (!confirm('Clear shared doc?')) return; sharedDoc = saveDoc(cfg?.seed || 'house', ''); const sd=$('sharedDoc'); if (sd) sd.value=''; paintMemory(); toast('Doc cleared.'); };
 
 /* ---------- bottom bar ---------- */
-function setHour(h) { hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; checkResidentAgency(); }
+let midnightInvited = false;
+function setHour(h) {
+  const prev = hour;
+  hour = h; $('hour').value = h; const m = Math.round((h % 1) * 60); $('hourText').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`; sky.set(h); renderer.shadowMap.needsUpdate = true; checkResidentAgency();
+  // Midnight on the house clock (or New Year's Day on the visitor's calendar): invite, never auto-spend.
+  const isNewYear = new Date().getMonth() === 0 && new Date().getDate() === 1;
+  if (!midnightInvited && (isNewYear || (prev >= 23 && h < 1))) {
+    midnightInvited = true;
+    toast('🎉 Midnight at the phalanstère — click 🎉 Celebrate for a free house check-in.');
+  }
+}
 $('hour').oninput = e => setHour(+e.target.value); $('fronts').onclick = () => { frontsOn = !frontsOn; $('fronts').setAttribute('aria-pressed', frontsOn); if (house.front) house.front.visible = frontsOn; renderer.shadowMap.needsUpdate = true; }; $('names').onclick = () => { names = !names; $('names').setAttribute('aria-pressed', names); };
 $('framingMode')?.addEventListener('change', e => { const m = setFramingMode(e.target.value); toast(`Conversation framing: ${m === 'frame' ? 'Frame (1:1 chat eases to partner)' : m === 'inset' ? 'Inset (picture-in-picture, main camera stays put)' : 'Off (no camera framing)'}`); });
 $('tourBtn').onclick = () => { cancelTour(); select(null); startTour(); }; $('picture').onclick = exportPicture;
@@ -1439,6 +1451,72 @@ $('autonomy').onclick = toggleAutonomy;
 $('muteInitiated').onclick = toggleMuteInitiated;
 $('tourSkip').onclick = () => { cancelTour(); select(null); overview(false, .8); };
 $('meet').onclick = () => { cancelTour(); openMeeting(); };
+
+function currentCelebrationPlan() {
+  return freeCelebrationPlan(lines, undefined, { allowCheap: !!$('celCheap')?.checked });
+}
+function paintCelebration() {
+  const plan = currentCelebrationPlan(), venue = celebrationRoom(house);
+  const people = Math.min(house.agents.length, DEFAULT_CELEBRATION.maxParticipants);
+  const est = estimateCelebration(plan, house.agents);
+  const title = $('celTitle')?.value.trim() || DEFAULT_CELEBRATION.title;
+  if ($('celRibbon')) $('celRibbon').textContent = `🎉 ${title.toUpperCase()}`;
+  if ($('celPlan')) $('celPlan').textContent = `Line: ${plan.label}${plan.reason ? ` — ${plan.reason}` : ''}`;
+  if ($('celEst')) $('celEst').textContent = `${people} resident${people === 1 ? '' : 's'} will gather in the ${venue?.label || 'shared room'} · ${est.label}`;
+  if ($('celGo')) $('celGo').disabled = celebration.running || !venue || !people;
+}
+function openCelebration() { cancelTour(); paintCelebration(); $('celebration').showModal(); }
+async function startCelebration() {
+  if (celebration.running) return;
+  const title = $('celTitle')?.value.trim() || DEFAULT_CELEBRATION.title;
+  const plan = currentCelebrationPlan();
+  const est = estimateCelebration(plan, house.agents);
+  if (plan.tier === 'cheap' && est.micros > 0) {
+    if (!confirm(`No free line is connected. This celebration will use the opt-in cheap Basic Run route (${est.label}). Continue?`)) return;
+  }
+  const out = $('celOut'); if (out) out.textContent = `Gathering the house for “${title}”…`;
+  celebration.running = true; paintCelebration();
+  try {
+    const result = await runCelebration({
+      house, plan, title, room: celebrationRoom(house), routine, gatherDelayMs: 1200,
+      send: (a, prompt, routeOverride) => ask(a, [{ role: 'user', content: prompt }], null, undefined, { route: routeOverride }),
+      onGather: ({ room, participants }) => {
+        focusRoom?.(room);
+        if (out) out.innerHTML = `<p class="sub">${participants.length} residents gathered in the ${esc(room?.label || 'shared room')}.</p>`;
+      },
+      onCheckIn: ({ agent, text, via }) => {
+        if (!out) return;
+        const row = document.createElement('div'); row.className = 'checkin';
+        row.innerHTML = `<b>${esc(agent.data.name)}</b> <small>${esc(via)}</small><p>${esc(text)}</p>`;
+        out.append(row);
+      },
+      onNotice: r => toast(r.toast),
+      onBoard: r => addToBoard('House celebration', `🎉 ${r.title}: ${r.participants.join(', ')} gathered in the ${r.room.label}. ${r.checkIns.map(c => `${c.name}: ${c.text}`).join(' | ').slice(0, 900)} (${r.label}; whispers excluded)`, 'note'),
+    });
+    celebration.last = result;
+    if (out) { const p = document.createElement('p'); p.className = 'sub'; p.textContent = result.label; out.append(p); }
+  } catch (e) {
+    if (out) out.textContent = `The celebration could not run: ${messageFor(e).text || e.message || 'unknown error'}`;
+  }
+  celebration.running = false; paintCelebration(); paintMemory(); if (sel?.agent) paintCard();
+}
+$('celebrate').onclick = openCelebration;
+$('celClose').onclick = () => { if (!celebration.running) $('celebration').close(); };
+$('celebration').addEventListener('cancel', e => { if (celebration.running) e.preventDefault(); });
+$('celGo').onclick = startCelebration;
+$('celCheap').addEventListener('change', paintCelebration);
+$('celOccasion')?.addEventListener('change', e => { const t = $('celTitle'); if (t) t.value = OCCASIONS[e.target.value] || DEFAULT_CELEBRATION.title; paintCelebration(); });
+$('celTitle')?.addEventListener('input', paintCelebration);
+$('celFile') && ($('celFile').onclick = () => {
+  const text = String($('celOut')?.innerText || $('celOut')?.textContent || '').trim();
+  if (!text) { toast('No celebration check-ins to file yet.'); return; }
+  const note = prompt('Optional note for Clio (celebration context):', '') || '';
+  const plan = currentCelebrationPlan();
+  const res = fileToClio({ author: 'Visitor', text, reason: 'celebration check-ins', source: 'celebration', sourceId: $('celTitle')?.value || DEFAULT_CELEBRATION.title, route: plan.label, visitorNote: note });
+  if (res.ok) toast('Celebration filed to Clio inbox (pending review).');
+  else if (res.error === 'cap') toast(`Filing cap reached for Visitor today (${FILE_CAP_PER_DAY}/house day).`);
+  else toast('Could not file this celebration.');
+});
 $('meetForm').onsubmit = e => { e.preventDefault(); startMeeting(); };
 $('meetText').addEventListener('input', paintMeet);
 $('meetStop').onclick = () => meeting.abort?.abort();
@@ -1725,6 +1803,7 @@ function onAccountChange() {
   if (sel?.agent) { const a = sel.agent; if (!a.busy && !$('say')?.value) paintCard(); else updateTalk(a); }
   if ($('assembly').open) paintAsk();
   if ($('meeting').open) paintMeet();
+  if ($('celebration').open) paintCelebration();
   if (!$('p-file').hidden) paintPresets();
   if (!$('p-residents').hidden && !$('resFields')?.contains(document.activeElement)) paintResFields();
 }
@@ -1770,5 +1849,5 @@ async function start(saved) {
   if (!fromShare) maybeTour();
   loop();
 }
-self.__ph = { house, frame, select, setHour, overview, renderer, camera, controls, focusRoom, commit, lines, startTour, exportPicture, openMeeting, startMeeting, paintAsk, attention, setFramingMode, drainEnergy, triggerPriorityEvent: reason => checkResidentAgency({ reason }), get cfg() { return cfg; }, get touring() { return touring; }, get imported() { return imported; } };
+self.__ph = { house, frame, select, setHour, overview, renderer, camera, controls, focusRoom, commit, lines, startTour, exportPicture, openMeeting, startMeeting, openCelebration, startCelebration, paintAsk, attention, setFramingMode, drainEnergy, triggerPriorityEvent: reason => checkResidentAgency({ reason }), get cfg() { return cfg; }, get touring() { return touring; }, get imported() { return imported; } };
 self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? {});

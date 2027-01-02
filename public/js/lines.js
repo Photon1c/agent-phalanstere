@@ -448,7 +448,7 @@ const MUSE_RATES = { // USD per 1M tokens, estimate per docs/cost-control.md
   'muse-spark-1.1': { promptPerM: 1.25, cachedPromptPerM: 0.15, completionPerM: 4.25, label: 'Muse Spark estimate' },
 };
 
-function isExplicitFreeRoute(model, provider = '') {
+export function isExplicitFreeRoute(model, provider = '') {
   const m = String(model || '').toLowerCase().trim();
   const p = String(provider || '').toLowerCase().trim();
   return p === 'ollama' || m.startsWith('ollama/') || m.includes('big-pickle') || m.includes(':free') || /(?:^|[-_/])free$/.test(m);
@@ -484,7 +484,9 @@ function recordUsage(agent, r, out, messages, system) {
   if (Number.isFinite(out.costUsd)) {
     micros = Math.round(out.costUsd * 1e6); known = true;
   } else {
-    const price = pricingFor(r.account, routedModel, routedProvider);
+    const price = r.free
+      ? { promptPerM: 0, cachedPromptPerM: 0, completionPerM: 0, estimated: false, free: true, label: 'Free celebration route' }
+      : pricingFor(r.account, routedModel, routedProvider);
     if (price) {
       const chars = (system?.length || 0) + (messages || []).reduce((s, m) => s + String(m.content || '').length, 0);
       const inp = inputTokens ?? estimateTokens(' '.repeat(chars));
@@ -801,12 +803,14 @@ export function canRecordBuilderUsage(caps, entry = null) {
   return true;
 }
 
-export async function ask(agent, history, onText, signal) {
+export async function ask(agent, history, onText, signal, opts = {}) {
   const d = agent.data;
   const system = `You are ${d.name}.${d.role ? ' ' + d.role : ''}`;
   const messages = history.filter(m => m.role !== 'note').map(({ role, content }) => ({ role, content: String(content) }));
-  let r = route(d);
-  if (!r.ok && (r.code === 'loading' || r.code === 'model_list_failed')) {
+  // An explicit route override (e.g. a free-tier celebration route) is used as-is;
+  // there is never a silent fallback to a paid provider.
+  let r = opts?.route && opts.route.ok ? opts.route : route(d);
+  if (!opts?.route && !r.ok && (r.code === 'loading' || r.code === 'model_list_failed')) {
     try { await ensureOpenRouterModels(); } catch { /* handled by route below */ }
     r = route(d);
   }
